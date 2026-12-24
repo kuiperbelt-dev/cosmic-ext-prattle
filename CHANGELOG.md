@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.1 (not released yet)
+## 0.2.1 (2026-12-24)
 
 - Your words: a name is also recognized when it was written with one consonant too few, such as "Pradle" for "Prattle".
 - Programs in another desktop on the same computer, such as a nested one, can no longer put text into this one.
