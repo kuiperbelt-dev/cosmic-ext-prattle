@@ -12,13 +12,18 @@ Hold a key, talk, and the words appear at the cursor in any app. Everything runs
 - A person's own names and terms come out right without training.
 - Simple: one window that looks like a page of COSMIC Settings.
 
-Not goals: voice commands, dictating long documents hands-free, sandboxed packages (COSMIC offers the input method
+Not goals: voice commands, sandboxed packages (COSMIC offers the input method
 protocol only to programs outside a sandbox).
 
 ## How it works
 
-- **Two models.** Nemotron 3.5 ASR Streaming writes the live text. Parakeet TDT v3 goes over the whole recording at
-  the end, and its text is the one that stays. Both run through transcribe.cpp (Vulkan or CPU).
+- **Two models.** Nemotron 3.5 ASR Streaming writes the live text. Parakeet TDT v3 goes over the recording
+  afterwards, and its text is the one that stays. Both run through transcribe.cpp (Vulkan or CPU).
+- **Pieces.** From 20 s on, a pause makes the accurate model write what there is, with the time of each word. Everything
+  up to the last sentence that is followed by more words goes in, and the live model starts afresh with the rest
+  (`pieces.rs`). The last sentence waits, because the model ends its text with a period wherever the sound stops. A
+  piece goes only into the window where the dictation began. It waits while another one has the focus, while a password
+  field does, and while the shortcut is held in an app that needs typed keys.
 - **Two processes.** The service (`serve`) stays: input method, bubble, socket. The models live in a second process
   (`listen`), which the key press starts and which is ended 30 s after the last dictation. That returns the memory and
   the threads of the graphics driver, and a crash there costs one sentence, not the service. The recorder starts before

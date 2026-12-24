@@ -108,6 +108,12 @@ fn command(w: &[&str], i: usize, after_command: bool) -> Option<(&'static str, u
     yes.then_some((*sym, said.len()))
 }
 
+/// Whether a mark said aloud can start with this word.
+pub fn may_be_mark(word: &str) -> bool {
+    let word = word.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase();
+    SAID.iter().any(|(said, _)| said[0] == word)
+}
+
 pub fn punctuate(text: &str) -> String {
     let w: Vec<&str> = text.split_whitespace().collect();
     let (mut out, mut i, mut after, mut capital) = (String::new(), 0, false, false);

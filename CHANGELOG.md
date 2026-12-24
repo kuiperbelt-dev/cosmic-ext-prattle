@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.0 (not released yet)
+
+- One dictation can be half an hour long. After about 20 seconds, finished sentences go in while you talk on.
+- If you go to another window meanwhile, the text waits until you are back. If you stop there, the rest goes there.
+- The ✕ in the bubble drops only what is not in yet.
+
 ## 0.1.1 (2026-12-24)
 
 - A rising tone tells you when to start talking, and a falling one that it stopped listening. "Sounds" in the settings

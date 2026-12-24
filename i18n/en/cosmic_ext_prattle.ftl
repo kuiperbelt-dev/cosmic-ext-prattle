@@ -31,7 +31,7 @@ try-hint-no-key = Press Talk and say something.
 listening = Listening…
 latched = Tap { $key } to stop
 latched-any = Tap the shortcut again to stop
-ending = Stops at two minutes
+ending = Stops at 30 minutes
 finishing = Finishing…
 
 settings-title = Settings

@@ -37,7 +37,7 @@ that key is taken, the window says so.
 
 ## Good to know
 
-- One dictation can be two minutes long.
+- One dictation can be half an hour long.
 - After a tap it stops by itself when you say nothing for 15 seconds, or after a minute of quiet.
 - It does not listen in password fields.
 - Speech is best in English. The word list and the spoken punctuation work in English only.

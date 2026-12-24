@@ -3,6 +3,7 @@
 //! there is no such GPU, or when it fails or is late.
 use crate::download::{LAST, LIVE};
 use crate::log;
+use crate::pieces::Word;
 use std::{
     path::{Path, PathBuf},
     sync::{
@@ -13,13 +14,16 @@ use std::{
     time::{Duration, Instant},
 };
 use transcribe_cpp::{
-    CancelToken, Device, DeviceType, Error, Model, ModelOptions, Result, RunOptions, StreamOptions, Transcript, devices,
+    CancelToken, Device, DeviceType, Error, Model, ModelOptions, Result, RunOptions, StreamOptions, TimestampKind,
+    Transcript, devices,
 };
 
 /// Both models take about 1.5 GiB; the rest is headroom for longer recordings.
 const GPU_NEEDS: u64 = 2300 << 20;
 /// Second pass on the GPU: longer than this and the CPU starts on the same audio.
 const DEADLINE: Duration = Duration::from_millis(400);
+/// and this much more for each second of sound.
+const PER_SECOND: Duration = Duration::from_millis(5);
 /// Added to it while the CPU's copy is not in memory: loading that takes longer than most delays of a GPU.
 const CPU_LOADS: Duration = Duration::from_millis(1500);
 /// The GPU that won the test gets this long to load before the CPU's copy is loaded instead.
@@ -27,6 +31,39 @@ const HEAD_START: Duration = Duration::from_secs(3);
 
 /// A GPU must need less than this share of the CPU's time. A near tie on a busy computer says little.
 const CLEARLY: f32 = 0.7;
+
+/// What the accurate model wrote.
+pub struct Said {
+    pub text: String,
+    pub words: Vec<Word>,
+    /// Where it ran, or why there is no text.
+    pub place: String,
+    pub failed: bool,
+}
+
+impl Said {
+    fn nothing(why: String) -> Said {
+        Said {
+            text: String::new(),
+            words: vec![],
+            place: why,
+            failed: true,
+        }
+    }
+}
+
+fn said(t: Transcript) -> Said {
+    let word = |w: &transcribe_cpp::Word| Word {
+        text: w.text.trim().to_string(),
+        from: w.t0_ms.max(0) as usize * 16,
+    };
+    Said {
+        text: t.text.trim().to_string(),
+        words: t.words.iter().map(word).collect(),
+        place: String::new(),
+        failed: false,
+    }
+}
 
 #[derive(Clone)]
 pub struct Place {
@@ -527,8 +564,8 @@ impl Engine {
         }
     }
 
-    /// The whole recording again with the accurate model. A GPU that is late gets company from the CPU; the first answer wins.
-    pub fn second_pass(&mut self, audio: &[f32]) -> std::result::Result<(String, String), String> {
+    /// The recording again with the accurate model. A GPU that is late gets company from the CPU; the first answer wins.
+    pub fn second_pass(&mut self, audio: &[f32]) -> std::result::Result<Said, String> {
         let place = loop {
             match self.place(false) {
                 Some(p) => break p?,
@@ -547,17 +584,25 @@ impl Engine {
                 let r = gpu.map_or_else(|| cpu.get(), Ok).and_then(|p| {
                     let r = p.last.session().and_then(|mut s| {
                         s.set_cancel_token(&token);
-                        s.run(&a, &RunOptions::default())
+                        s.run(
+                            &a,
+                            &RunOptions {
+                                timestamps: TimestampKind::Word,
+                                ..RunOptions::default()
+                            },
+                        )
                     });
                     whole_or_part(r).map_err(|e| e.to_string())
                 });
-                let _ = tx.send((on_gpu, r.map(|t| t.text.trim().to_string())));
+                let _ = tx.send((on_gpu, r.map(said)));
             });
             stop
         };
         let mut waiting_cpu = !place.gpu;
         let first = run(place.gpu.then(|| place.clone()));
-        let deadline = DEADLINE + if self.cpu.loaded() { Duration::ZERO } else { CPU_LOADS };
+        let deadline = DEADLINE
+            + PER_SECOND * (audio.len() / 16_000) as u32
+            + if self.cpu.loaded() { Duration::ZERO } else { CPU_LOADS };
         loop {
             let got = if waiting_cpu {
                 rx.recv().map_err(|_| RecvTimeoutError::Disconnected)
@@ -565,8 +610,8 @@ impl Engine {
                 rx.recv_timeout(deadline)
             };
             match got {
-                Ok((gpu, Ok(text))) => {
-                    let place = if gpu { place.name } else { "CPU".into() };
+                Ok((gpu, Ok(mut said))) => {
+                    said.place = if gpu { place.name } else { "CPU".into() };
                     if !gpu && self.gpu.is_some() {
                         first.cancel();
                         self.late += 1;
@@ -577,7 +622,7 @@ impl Engine {
                     if gpu {
                         self.late = 0
                     }
-                    return Ok((text, place));
+                    return Ok(said);
                 }
                 Ok((true, Err(e))) if waiting_cpu => log(format!("GPU error: {e}")),
                 Ok((true, Err(e))) => {
@@ -585,8 +630,8 @@ impl Engine {
                     run(None);
                     waiting_cpu = true
                 }
-                Ok((false, Err(e))) => return Ok((String::new(), format!("CPU failed: {e}"))),
-                Err(_) if waiting_cpu => return Ok((String::new(), "nothing answered".into())),
+                Ok((false, Err(e))) => return Ok(Said::nothing(format!("CPU failed: {e}"))),
+                Err(_) if waiting_cpu => return Ok(Said::nothing("nothing answered".into())),
                 Err(_) => {
                     log("GPU is late, starting the CPU too");
                     run(None);

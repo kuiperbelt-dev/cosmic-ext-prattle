@@ -34,7 +34,8 @@ use crate::ipc::{self, Event, Request, State, Trouble};
 use crate::keys::{self, Setup, Shortcut};
 use crate::tones::{self, Tone};
 
-const MAX_HOLD: Duration = Duration::from_secs(120);
+/// Nobody talks for this long. The key is stuck, or a radio is on.
+const MAX_HOLD: Duration = Duration::from_secs(30 * 60);
 /// The user is told this long before that.
 const WARNING: Duration = Duration::from_secs(15);
 /// A shortcut let go sooner than this was tapped.
@@ -43,10 +44,14 @@ const TAP: Duration = Duration::from_millis(300);
 const NOTHING_SAID: Duration = Duration::from_secs(15);
 /// or when it has been quiet for this long since.
 const QUIET: Duration = Duration::from_secs(60);
+/// Without news from the microphone for this long, the computer is too busy to say whether it is quiet.
+const NEWS: Duration = Duration::from_secs(2);
 /// A level above this is a voice, or at least no silence.
 const LOUD: f32 = 0.4;
-/// How long the final text may take, beside three times the length of the recording.
+/// How long the final text may take, beside three times the length of the recording,
 const PATIENCE: Duration = Duration::from_secs(30);
+/// of which this much at most is still to be written.
+const UNWRITTEN: Duration = Duration::from_secs(90);
 /// How often to try for the input method slot while another program has it.
 const RETRY: Duration = Duration::from_secs(5);
 /// How long a text field gets to come back before its text counts as undeliverable.
@@ -115,20 +120,31 @@ struct Field {
 
 impl Field {
     /// The text as this field should get it. A line break in a terminal runs a command or sends a message, and
-    /// terminals do not report their text.
-    fn fit(&self, text: &str) -> String {
+    /// terminals do not report their text. `before`: the character in front of the cursor.
+    fn fit(&self, text: &str, before: Option<char>) -> String {
         let text = if self.active && self.reports_text {
             text.to_string()
         } else {
             text.split_whitespace().collect::<Vec<_>>().join(" ")
         };
-        match self.before_cursor {
-            Some(c) if self.active && !text.is_empty() && !c.is_whitespace() && !"([{“‘\"'".contains(c) => {
-                format!(" {text}")
-            }
-            _ => text,
-        }
+        spaced(before, &text)
     }
+}
+
+/// `text` with a space in front where one belongs after `before`.
+fn spaced(before: Option<char>, text: &str) -> String {
+    match before {
+        Some(c) if !c.is_whitespace() && !"([{“‘\"'".contains(c) && text.starts_with(|t: char| !t.is_whitespace()) =>
+        {
+            format!(" {text}")
+        }
+        _ => text.to_string(),
+    }
+}
+
+/// Two parts of what was said, one after the other.
+fn follow(first: &str, then: &str) -> String {
+    first.to_string() + &spaced(first.chars().next_back(), then)
 }
 
 #[derive(Default)]
@@ -256,7 +272,15 @@ struct Dictation {
     hears: bool,
     /// When something was last heard.
     spoke: Option<Instant>,
+    /// When the microphone last sent sound, loud or not.
+    listened: Option<Instant>,
     warned: bool,
+    /// Whole sentences that are not in the app yet; for the window, all of them.
+    waiting: String,
+    /// The character in front of the cursor at the start.
+    first_after: Option<char>,
+    /// The last character this dictation put into the app.
+    wrote: Option<char>,
     /// The window that had the focus at the start.
     started_in: Focused,
 }
@@ -268,15 +292,31 @@ impl Dictation {
             None => {
                 let longest = self.began + MAX_HOLD;
                 let quiet = self.spoke.map_or(self.began + NOTHING_SAID, |t| t + QUIET);
-                if self.latched { longest.min(quiet) } else { longest }
+                let known = self.listened.is_none_or(|t| t + NEWS >= quiet);
+                if self.latched && known {
+                    longest.min(quiet)
+                } else {
+                    longest
+                }
             }
             // A slow processor takes about as long as the recording.
-            Some(t) => t + PATIENCE + 3 * t.duration_since(self.began),
+            Some(t) => t + PATIENCE + 3 * t.duration_since(self.began).min(UNWRITTEN),
         }
     }
 }
 
 impl Dictation {
+    /// The character in front of the cursor, if it is known.
+    fn before(&self, field: &Field) -> Option<char> {
+        if self.shown {
+            // LibreOffice counts the live text as text before the cursor.
+            self.wrote.or(self.first_after)
+        } else if field.reports_text {
+            field.before_cursor
+        } else {
+            self.wrote
+        }
+    }
     fn warning(&self) -> Option<Instant> {
         (!self.warned && self.stopped.is_none()).then(|| self.began + MAX_HOLD - WARNING)
     }
@@ -562,7 +602,11 @@ impl Service {
             latched: false,
             hears: false,
             spoke: None,
+            listened: None,
             warned: false,
+            waiting: String::new(),
+            first_after: self.w.field.before_cursor,
+            wrote: None,
             started_in: focus::focused(),
         });
         self.out.tell(Event::Listening { here });
@@ -673,8 +717,11 @@ impl Service {
                 }
             }
             Heard::Level(l) => {
-                if let Some(d) = self.now.as_mut().filter(|_| l > LOUD) {
-                    d.spoke = Some(Instant::now());
+                if let Some(d) = &mut self.now {
+                    d.listened = Some(Instant::now());
+                    if l > LOUD {
+                        d.spoke = d.listened;
+                    }
                 }
                 self.out.tell(Event::Level(l))
             }
@@ -697,6 +744,10 @@ impl Service {
                     method.commit(self.w.serial);
                     d.shown = true;
                 }
+                let text = match &self.now {
+                    Some(d) if d.here => follow(&d.waiting, &text),
+                    _ => text,
+                };
                 self.out.tell(Event::Live(text));
             }
             Heard::Trouble(t) => {
@@ -706,17 +757,47 @@ impl Service {
                 }
                 self.give_up(t)?;
             }
-            Heard::Final(text) => self.deliver(text)?,
+            Heard::Piece(text) => self.piece(&text)?,
+            Heard::Final(text) => self.deliver(&text)?,
         }
         Ok(())
     }
 
-    /// Takes the live text out of the field again.
+    /// Whole sentences go in while the user talks on, if that disturbs nobody. Otherwise they wait for the next ones or
+    /// the end.
+    fn piece(&mut self, text: &str) -> io::Result<()> {
+        let Some(d) = &mut self.now else { return Ok(()) };
+        d.waiting = follow(&d.waiting, text);
+        // The user went to another window, or has just stopped.
+        if d.here || d.stopped.is_some() || self.w.field.secret || focus::focused() != d.started_in {
+            return Ok(());
+        }
+        // Typed letters would be shortcuts while the user holds the modifiers of theirs.
+        if !self.w.field.active && (d.into_field || !d.latched) {
+            return Ok(());
+        }
+        let text = self.w.field.fit(&d.waiting, d.before(&self.w.field));
+        let done = if self.w.field.active {
+            self.commit(&text)?
+        } else {
+            self.type_keys(&text)?
+        };
+        if let Some(d) = self.now.as_mut().filter(|_| done) {
+            d.wrote = text.chars().next_back();
+            d.waiting.clear();
+            d.shown = false;
+        }
+        log(format!("a piece went in: {done}"));
+        Ok(())
+    }
+
     /// Ends a dictation that brings no text.
     fn give_up(&mut self, why: Trouble) -> io::Result<()> {
         self.release()?;
         self.clear_live()?;
-        self.now = None;
+        if let Some(d) = self.now.take().filter(|d| !d.here && !d.waiting.is_empty()) {
+            self.out.tell(Event::Kept(d.waiting));
+        }
         self.out.tell(Event::Trouble(why));
         Ok(())
     }
@@ -749,6 +830,7 @@ impl Service {
         engine::forget(&folders());
         self.give_up(Trouble::Failed)
     }
+    /// Takes the live text out of the field again.
     fn clear_live(&mut self) -> io::Result<()> {
         if self.now.as_ref().is_some_and(|d| d.shown)
             && self.w.field.active
@@ -760,13 +842,24 @@ impl Service {
         Ok(())
     }
 
-    fn deliver(&mut self, text: String) -> io::Result<()> {
+    /// False when the desktop has no virtual keyboard.
+    fn type_keys(&mut self, text: &str) -> io::Result<bool> {
+        let (Some(keyboards), Some(seat)) = (self.w.keyboards.clone(), self.w.seat.clone()) else {
+            return Ok(false);
+        };
+        typing::type_text(&self.conn, &mut self.queue, &mut self.w, &keyboards, &seat, text)?;
+        Ok(true)
+    }
+
+    fn deliver(&mut self, text: &str) -> io::Result<()> {
         self.release()?;
         self.roundtrip()?;
         let Some(d) = &self.now else { return Ok(()) };
         // A recorder that ended by itself leaves no moment when the key went up.
         let meant_for = d.stopped.map(|_| d.meant_for.clone());
         let (here, into_field) = (d.here, d.into_field);
+        let text = follow(&d.waiting, text);
+        let same = focus::focused() == d.started_in;
         let ms = d.stopped.map_or(0, |t| t.elapsed().as_millis() as u32);
         if here || text.is_empty() {
             self.clear_live()?;
@@ -780,21 +873,20 @@ impl Service {
             std::thread::sleep(Duration::from_millis(20));
             self.roundtrip()?;
         }
+        let before = match &self.now {
+            Some(d) if same => d.before(&self.w.field),
+            _ => self.w.field.before_cursor,
+        };
         // Text never goes into a password field, or into a window the user switched to meanwhile.
         let moved = meant_for.is_some_and(|w| w != focus::focused());
         let done = if self.w.field.secret || moved {
             false
         } else if self.w.field.active {
-            self.commit(&self.w.field.fit(&text))?
+            self.commit(&self.w.field.fit(&text, before))?
         } else if into_field {
             false
         } else {
-            let text = self.w.field.fit(&text);
-            let (Some(keyboards), Some(seat)) = (self.w.keyboards.clone(), self.w.seat.clone()) else {
-                return Ok(());
-            };
-            typing::type_text(&self.conn, &mut self.queue, &mut self.w, &keyboards, &seat, &text)?;
-            true
+            self.type_keys(&self.w.field.fit(&text, before))?
         };
         self.now = None;
         self.out.tell(Event::Final {
@@ -830,21 +922,95 @@ mod tests {
 
     #[test]
     fn text_fits_the_field() {
-        let field = |before, reports_text| Field {
+        let field = |reports_text| Field {
             active: true,
-            before_cursor: before,
             reports_text,
-            secret: false,
+            ..Field::default()
         };
-        assert_eq!(field(Some('.'), true).fit("Two\nlines"), " Two\nlines");
-        assert_eq!(field(Some(' '), true).fit("Next"), "Next");
-        assert_eq!(field(Some('('), true).fit("Next"), "Next");
+        assert_eq!(field(true).fit("Two\nlines", Some('.')), " Two\nlines");
+        assert_eq!(field(true).fit("Next", Some(' ')), "Next");
+        assert_eq!(field(true).fit("Next", Some('(')), "Next");
         assert_eq!(
-            field(None, false).fit("rm -r\nall"),
+            field(true).fit("\n\nNew", Some('.')),
+            "\n\nNew",
+            "no space before a line break"
+        );
+        assert_eq!(
+            field(false).fit("rm -r\nall", None),
             "rm -r all",
             "no line break into a terminal"
         );
-        assert_eq!(field(Some('.'), true).fit(""), "");
-        assert_eq!(Field::default().fit("a\nb"), "a b", "typed as keys");
+        assert_eq!(field(true).fit("", Some('.')), "");
+        assert_eq!(Field::default().fit("a\nb", None), "a b", "typed as keys");
+    }
+
+    #[test]
+    fn parts_follow_each_other() {
+        assert_eq!(follow("One.", "Two."), "One. Two.");
+        assert_eq!(follow("One.\n\n", "Two."), "One.\n\nTwo.");
+        assert_eq!(follow("", "Two."), "Two.");
+        assert_eq!(follow("One.", ""), "One.");
+    }
+
+    #[test]
+    fn what_is_before_the_cursor() {
+        let terminal = Field::default();
+        let editor = Field {
+            before_cursor: Some('x'),
+            reports_text: true,
+            ..Field::default()
+        };
+        let mut d = dictation(Instant::now());
+        assert_eq!(d.before(&terminal), None);
+        assert_eq!(d.before(&editor), Some('x'));
+        d.wrote = Some('.');
+        assert_eq!(d.before(&terminal), Some('.'));
+        assert_eq!(d.before(&editor), Some('x'), "the user typed meanwhile");
+        // The x is the end of the live text.
+        d.shown = true;
+        assert_eq!(d.before(&editor), Some('.'));
+        d.wrote = None;
+        assert_eq!(d.before(&editor), None, "an empty document");
+        d.first_after = Some(' ');
+        assert_eq!(d.before(&editor), Some(' '));
+    }
+
+    fn dictation(began: Instant) -> Dictation {
+        Dictation {
+            began,
+            stopped: None,
+            by_window: false,
+            here: false,
+            meant_for: Focused::default(),
+            into_field: true,
+            inline: false,
+            shown: false,
+            latched: true,
+            hears: true,
+            spoke: None,
+            listened: None,
+            warned: false,
+            waiting: String::new(),
+            first_after: None,
+            wrote: None,
+            started_in: Focused::default(),
+        }
+    }
+
+    #[test]
+    fn a_long_dictation_ends_after_quiet_or_half_an_hour() {
+        let began = Instant::now();
+        let min = |m: u64| Duration::from_secs(60 * m);
+        let mut d = dictation(began);
+        assert_eq!(d.deadline(), began + Duration::from_secs(15), "nothing said");
+        d.spoke = Some(began + min(10));
+        d.listened = Some(began + min(11));
+        assert_eq!(d.deadline(), began + min(11));
+        d.listened = Some(began + min(10));
+        assert_eq!(d.deadline(), began + min(30), "no news is no silence");
+        d.spoke = Some(began + min(29) + Duration::from_secs(30));
+        assert_eq!(d.deadline(), began + min(30));
+        d.stopped = Some(began + min(20));
+        assert_eq!(d.deadline(), began + min(25), "30 s and three times 90 s");
     }
 }

@@ -3,6 +3,7 @@
 
 pub mod download;
 pub mod engine;
+pub mod pieces;
 pub mod spoken;
 pub mod words;
 
