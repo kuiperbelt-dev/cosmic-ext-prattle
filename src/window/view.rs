@@ -1,0 +1,305 @@
+//! What the window shows. Rows and sections are libcosmic's settings widgets, as in COSMIC Settings.
+
+use cosmic::iced::{Alignment, Length};
+use cosmic::widget::{self, settings, text};
+use cosmic::{Element, theme};
+use dictation_core::download;
+
+use super::{Message, Page, Trying, Window};
+use crate::keys::{KEY_LABEL, Shortcut, shown};
+use crate::{NAME, fl, meter};
+
+const MAX_WIDTH: f32 = 720.0;
+const TRY_HEIGHT: f32 = 120.0;
+
+pub fn view(w: &Window) -> Element<'_, Message> {
+    let space = theme::spacing();
+    let mut page: Vec<Element<'_, Message>> = vec![];
+    if let Some(note) = &w.note {
+        page.push(widget::warning(note.as_str()).on_close(Message::CloseNote).into());
+    }
+    match w.page {
+        Page::Words => page.push(words(w)),
+        Page::Main if !w.set_up => {
+            page.push(setup(w));
+            page.push(about_row());
+        }
+        Page::Main => {
+            page.push(switch(w));
+            if w.config.enabled {
+                page.push(try_it(w));
+            }
+            page.push(options(w));
+            page.push(about_row());
+        }
+    }
+    let column = settings::view_column(page)
+        .spacing(space.space_m)
+        .max_width(MAX_WIDTH)
+        .padding([0, space.space_m, space.space_m, space.space_m]);
+    widget::scrollable(widget::container(column).center_x(Length::Fill)).into()
+}
+
+fn gigabytes(bytes: u64) -> String {
+    format!("{:.1}", bytes as f64 / 1e9)
+}
+
+fn setup(w: &Window) -> Element<'_, Message> {
+    if !crate::processor_fits() {
+        return settings::section()
+            .title(fl!("setup-title"))
+            .add(text::body(fl!("setup-processor")))
+            .into();
+    }
+    let total = download::total_bytes();
+    let row = match w.download.bytes {
+        Some(done) => settings::item::builder(fl!("setup-models"))
+            .description(fl!("setup-progress", done = gigabytes(done), total = gigabytes(total)))
+            .control(widget::button::standard(fl!("cancel")).on_press(Message::CancelDownload)),
+        None => settings::item::builder(fl!("setup-models"))
+            .description(fl!("setup-size", size = gigabytes(total)))
+            .control(
+                widget::button::suggested(if w.download.begun {
+                    fl!("setup-again")
+                } else {
+                    fl!("setup-download")
+                })
+                .on_press(Message::Download),
+            ),
+    };
+    let mut section = settings::section()
+        .title(fl!("setup-title"))
+        .add(text::body(fl!("setup-body")))
+        .add(row);
+    if let Some(done) = w.download.bytes {
+        section = section.add(widget::determinate_linear(done as f32 / total as f32).width(Length::Fill));
+    }
+    if let Some(why) = &w.download.failed {
+        section = section.add(text::body(fl!("setup-failed", why = why.as_str())));
+    }
+    section.into()
+}
+
+fn switch(w: &Window) -> Element<'_, Message> {
+    let status = match &w.service {
+        _ if !w.config.enabled => fl!("status-off"),
+        None => fl!("status-stopped"),
+        Some(s) if s.failed => fl!("trouble-models"),
+        Some(s) if s.blocked => fl!("status-blocked"),
+        Some(s) if !s.ready => fl!("status-starting"),
+        Some(s) if s.gpu.is_some() => fl!("status-gpu"),
+        Some(s) if s.testing => fl!("status-testing"),
+        Some(_) => fl!("status-cpu"),
+    };
+    let failed = w.config.enabled && w.service.as_ref().is_some_and(|s| s.failed);
+    settings::section()
+        .add(
+            settings::item::builder(fl!("enabled"))
+                .description(status)
+                .toggler(w.config.enabled, Message::Enable),
+        )
+        .add_maybe(failed.then(|| {
+            settings::item::builder(fl!("setup-models"))
+                .description(fl!("repair-hint"))
+                .control(widget::button::standard(fl!("repair")).on_press(Message::Repair))
+        }))
+        .into()
+}
+
+fn try_it(w: &Window) -> Element<'_, Message> {
+    let space = theme::spacing();
+    let ready = w.service.as_ref().is_some_and(|s| s.ready);
+    let hint = match (&w.trying, &w.shortcut) {
+        (Trying::No, Some(Shortcut::Set { keys, lone: false })) => fl!("try-hint", key = keys.as_str()),
+        (Trying::No, Some(Shortcut::Set { keys, lone: true })) => fl!("try-hint-tap", key = keys.as_str()),
+        (Trying::No, _) => fl!("try-hint-no-key"),
+        _ => fl!("listening"),
+    };
+    let button = match w.trying {
+        Trying::No => widget::button::suggested(fl!("try-talk")).on_press_maybe(ready.then_some(Message::Talk)),
+        Trying::Listening => widget::button::standard(fl!("try-stop")).on_press(Message::Talk),
+        Trying::Thinking => widget::button::standard(fl!("try-stop")),
+    };
+    let bar = widget::Row::new()
+        .spacing(space.space_s)
+        .align_y(Alignment::Center)
+        .push(text::caption(hint).width(Length::Fill))
+        .push(meter::view(&w.levels, w.trying != Trying::Listening))
+        .push(button);
+    let paper = widget::TextEditor::new(&w.text)
+        .on_action(Message::Edit)
+        .height(Length::Fixed(TRY_HEIGHT));
+    settings::section()
+        .title(fl!("try-title"))
+        .add(widget::Column::new().spacing(space.space_xs).push(paper).push(bar))
+        .into()
+}
+
+fn options(w: &Window) -> Element<'_, Message> {
+    let mut microphones = vec![fl!("microphone-default")];
+    microphones.extend(w.microphones.iter().map(|m| m.label.clone()));
+    let chosen = if w.config.microphone.is_empty() {
+        Some(0)
+    } else {
+        // One that is unplugged right now shows as no choice and stays set.
+        w.microphones
+            .iter()
+            .position(|m| m.name == w.config.microphone)
+            .map(|i| i + 1)
+    };
+    settings::section()
+        .title(fl!("settings-title"))
+        .add(shortcut(w))
+        // A lone key can only be tapped.
+        .add_maybe(
+            (!matches!(w.shortcut, Some(Shortcut::Set { lone: true, .. }))).then(|| {
+                settings::item::builder(fl!("taps"))
+                    .description(fl!("taps-hint"))
+                    .toggler(w.config.tap_latches, Message::Taps)
+            }),
+        )
+        .add(settings::item(
+            fl!("microphone"),
+            widget::dropdown(microphones, chosen, Message::Microphone),
+        ))
+        .add(
+            widget::list::button(
+                settings::item::builder(fl!("words"))
+                    .description(fl!("words-hint"))
+                    .control(
+                        widget::Row::new()
+                            .spacing(theme::spacing().space_xs)
+                            .align_y(Alignment::Center)
+                            .push(text::body(fl!("words-count", count = w.config.words.len())))
+                            .push(widget::icon::from_name("go-next-symbolic").size(16)),
+                    ),
+            )
+            .on_press(Message::Page(Page::Words)),
+        )
+        .add(
+            settings::item::builder(fl!("marks"))
+                .description(fl!("marks-hint"))
+                .toggler(w.config.spoken_marks, Message::Marks),
+        )
+        .add(
+            settings::item::builder(fl!("gpu"))
+                .description(fl!("gpu-hint"))
+                .toggler(w.config.use_gpu, Message::Gpu),
+        )
+        .into()
+}
+
+fn shortcut(w: &Window) -> Element<'_, Message> {
+    let buttons = |list: Vec<Element<'static, Message>>| {
+        widget::Row::with_children(list)
+            .spacing(theme::spacing().space_xs)
+            .align_y(Alignment::Center)
+    };
+    let cancel = || {
+        widget::button::standard(fl!("cancel"))
+            .on_press(Message::Record(false))
+            .into()
+    };
+    let row = settings::item::builder(fl!("shortcut"));
+    if let Some(r) = &w.recording {
+        let pressed = r.keys();
+        return if let Some((keys, runs)) = &r.taken {
+            row.description(fl!("shortcut-runs", key = shown(keys), what = runs.as_str()))
+                .control(buttons(vec![
+                    cancel(),
+                    widget::button::suggested(fl!("shortcut-replace"))
+                        .on_press(Message::TakeKeys)
+                        .into(),
+                ]))
+        } else if let Some(keys) = &r.refused {
+            row.description(if keys.is_empty() {
+                fl!("shortcut-unknown")
+            } else {
+                fl!("shortcut-refused", key = shown(keys))
+            })
+            .control(buttons(vec![cancel()]))
+        } else if pressed.is_empty() {
+            row.description(fl!("shortcut-press")).control(buttons(vec![cancel()]))
+        } else {
+            row.description(fl!("shortcut-press"))
+                .control(buttons(vec![text::body(shown(&pressed)).into(), cancel()]))
+        }
+        .into();
+    }
+    let change = |label| widget::button::standard(label).on_press(Message::Record(true)).into();
+    match &w.shortcut {
+        Some(Shortcut::Set { keys, lone }) => row
+            .description(match (lone, w.config.tap_latches) {
+                (true, _) => fl!("shortcut-tap"),
+                (false, true) => fl!("shortcut-hold-or-tap"),
+                (false, false) => fl!("shortcut-hold"),
+            })
+            .control(buttons(vec![
+                text::body(keys.clone()).into(),
+                change(fl!("shortcut-change")),
+            ])),
+        Some(Shortcut::Taken) => row
+            .description(fl!("shortcut-taken", key = KEY_LABEL))
+            .control(buttons(vec![
+                change(fl!("shortcut-other")),
+                widget::button::standard(fl!("shortcut-replace"))
+                    .on_press(Message::UseShortcut { replace: true })
+                    .into(),
+            ])),
+        Some(Shortcut::Free) => row.description(fl!("shortcut-none")).control(buttons(vec![
+            change(fl!("shortcut-other")),
+            widget::button::suggested(fl!("shortcut-use", key = KEY_LABEL))
+                .on_press(Message::UseShortcut { replace: false })
+                .into(),
+        ])),
+        None => row
+            .description(fl!("shortcut-none"))
+            .control(buttons(vec![change(fl!("shortcut-change"))])),
+    }
+    .into()
+}
+
+fn words(w: &Window) -> Element<'_, Message> {
+    let space = theme::spacing();
+    let head = widget::Row::new()
+        .spacing(space.space_s)
+        .align_y(Alignment::Center)
+        .push(widget::button::standard(fl!("back")).on_press(Message::Page(Page::Main)))
+        .push(text::title3(fl!("words")));
+    let add = widget::Row::new()
+        .spacing(space.space_s)
+        .align_y(Alignment::Center)
+        .push(
+            widget::text_input(fl!("words-add"), w.typed.as_str())
+                .on_input(Message::Typed)
+                .on_submit(|_| Message::AddWord)
+                .width(Length::Fill),
+        )
+        .push(
+            widget::button::suggested(fl!("words-add-button"))
+                .on_press_maybe((!w.typed.trim().is_empty()).then_some(Message::AddWord)),
+        );
+    let mut list = settings::section();
+    if w.config.words.is_empty() {
+        list = list.add(text::body(fl!("words-none")));
+    }
+    for (i, word) in w.config.words.iter().enumerate() {
+        list = list.add(settings::item(
+            word.as_str(),
+            widget::button::icon(widget::icon::from_name("edit-delete-symbolic")).on_press(Message::RemoveWord(i)),
+        ));
+    }
+    widget::Column::new()
+        .spacing(space.space_m)
+        .push(head)
+        .push(text::body(fl!("words-about")))
+        .push(add)
+        .push(list)
+        .into()
+}
+
+fn about_row<'a>() -> Element<'a, Message> {
+    settings::section()
+        .add(widget::list::button(text::body(fl!("menu-about", name = NAME))).on_press(Message::ToggleAbout))
+        .into()
+}

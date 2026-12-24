@@ -1,0 +1,92 @@
+//! cosmic-ext-prattle: hold a key and talk, and the words appear at the cursor.
+//!
+//!   cosmic-ext-prattle           the window: switch, settings and a place to try it
+//!   cosmic-ext-prattle serve     the resident service (started with the session)
+//!   cosmic-ext-prattle start     listen until the shortcut is let go (bound to Super+D)
+//!   cosmic-ext-prattle listen    the process with the speech models (started by the service)
+//!   cosmic-ext-prattle quit      stop the service
+//!   cosmic-ext-prattle keys install | remove | status
+
+mod config;
+mod fl;
+mod ipc;
+mod keys;
+mod meter;
+mod mic;
+mod service;
+mod window;
+
+use dictation_core::log;
+use std::process::{Command, Stdio};
+
+/// The display name, in one place beside the .desktop and metainfo files.
+pub const NAME: &str = "Prattle";
+pub const APP_ID: &str = "io.github.prestonbrown.cosmic_ext_prattle";
+pub const BINARY: &str = env!("CARGO_PKG_NAME");
+
+const USAGE: &str = "usage: cosmic-ext-prattle [serve | start | quit | keys install|remove|status | --version]";
+
+/// Starts another copy of this program that outlives this one.
+pub fn spawn(args: &[&str]) -> std::io::Result<()> {
+    use std::os::unix::process::CommandExt;
+    let mut child = Command::new(std::env::current_exe()?)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .process_group(0)
+        .spawn()?;
+    std::thread::spawn(move || child.wait());
+    Ok(())
+}
+
+/// The shortcut. With no service to talk to it starts one, or opens the window when dictation is not set up.
+fn start() -> std::io::Result<()> {
+    if let Ok(s) = ipc::connect() {
+        return ipc::send(&s, &ipc::Request::Start);
+    }
+    let ready = config::Config::load().enabled && dictation_core::download::present(&config::folders().models);
+    if ready { spawn(&["serve"]) } else { spawn(&[]) }
+}
+
+/// The CPU code is built for processors from 2013 on.
+fn processor_fits() -> bool {
+    #[cfg(target_arch = "x86_64")]
+    return std::arch::is_x86_feature_detected!("avx2") && std::arch::is_x86_feature_detected!("fma");
+    #[cfg(not(target_arch = "x86_64"))]
+    true
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args_os()
+        .skip(1)
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let result: Result<(), Box<dyn std::error::Error>> = match args.as_slice() {
+        ["serve"] if !processor_fits() => Err("this processor has no AVX2, which the speech models need".into()),
+        ["serve"] => service::serve(),
+        ["listen"] => service::work().map_err(Into::into),
+        ["start"] => start().map_err(Into::into),
+        ["quit"] => ipc::connect()
+            .and_then(|s| ipc::send(&s, &ipc::Request::Quit))
+            .map_err(Into::into),
+        ["keys", rest @ ..] => std::process::exit(keys::run(rest)),
+        ["--version" | "-V"] => {
+            println!("{BINARY} {}", env!("CARGO_PKG_VERSION"));
+            Ok(())
+        }
+        ["--help" | "-h"] => {
+            println!("{USAGE}");
+            Ok(())
+        }
+        [] => window::run().map_err(Into::into),
+        _ => {
+            eprintln!("{USAGE}");
+            std::process::exit(2);
+        }
+    };
+    if let Err(e) = result {
+        log(format!("error: {e}"));
+        std::process::exit(1);
+    }
+}

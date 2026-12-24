@@ -1,0 +1,31 @@
+Source: cosmic-ext-prattle
+Section: utils
+Priority: optional
+Maintainer: Preston Brown <7024735+prestonbrown@users.noreply.github.com>
+Build-Depends:
+    cmake,
+    debhelper-compat (=13),
+    glslc,
+    just (>= 1.13),
+    libespeak-ng1,
+    libvulkan-dev,
+    libxkbcommon-dev,
+    pkg-config,
+    rust-all,
+    spirv-headers,
+Standards-Version: 4.6.2
+Homepage: https://github.com/prestonbrown/cosmic-ext-prattle
+Vcs-Browser: https://github.com/prestonbrown/cosmic-ext-prattle
+Vcs-Git: https://github.com/prestonbrown/cosmic-ext-prattle.git
+Rules-Requires-Root: no
+
+Package: cosmic-ext-prattle
+Architecture: amd64 arm64
+Depends: ${misc:Depends}, ${shlibs:Depends}, espeak-ng-data, libwayland-client0, libxkbcommon0, pulseaudio-utils, wamerican, xdg-utils
+Description: Voice typing for the COSMIC(TM) desktop
+ Hold Super+D and talk, and the words appear at the cursor, in any app. Or tap
+ it, talk, and tap it again.
+ .
+ Speech is turned into text on this computer, on the graphics card or the
+ processor. The speech models are one download of 1.5 GB, asked for at the
+ first start.

@@ -1,0 +1,831 @@
+//! The service's main thread of events: the connection to the desktop as an input method, the state of a dictation,
+//! and what clients ask for. It sleeps until one of them has something to say.
+
+use std::collections::VecDeque;
+use std::io::{self, Read, Write};
+use std::os::fd::AsFd;
+use std::os::unix::net::UnixStream;
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::time::{Duration, Instant};
+
+use dictation_core::{engine, log};
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
+use wayland_client::protocol::{wl_registry, wl_seat::WlSeat};
+use wayland_client::{Connection, Dispatch, EventQueue, QueueHandle, WEnum, delegate_noop};
+use wayland_protocols::wp::text_input::zv3::client::zwp_text_input_v3::{ContentHint, ContentPurpose};
+use wayland_protocols_misc::{
+    zwp_input_method_v2::client::{
+        zwp_input_method_keyboard_grab_v2::{self as grab, ZwpInputMethodKeyboardGrabV2},
+        zwp_input_method_manager_v2::ZwpInputMethodManagerV2,
+        zwp_input_method_v2::{self as im, ZwpInputMethodV2},
+    },
+    zwp_virtual_keyboard_v1::client::{
+        zwp_virtual_keyboard_manager_v1::ZwpVirtualKeyboardManagerV1, zwp_virtual_keyboard_v1::ZwpVirtualKeyboardV1,
+    },
+};
+
+use super::focus::{self, Focused};
+use super::hear::{Heard, Order};
+use super::worker::Worker;
+use super::{Outlet, typing};
+use crate::config::{Config, folders};
+use crate::ipc::{self, Event, Request, State, Trouble};
+use crate::keys::{self, Setup, Shortcut};
+
+const MAX_HOLD: Duration = Duration::from_secs(120);
+/// The user is told this long before that.
+const WARNING: Duration = Duration::from_secs(15);
+/// A shortcut let go sooner than this was tapped.
+const TAP: Duration = Duration::from_millis(300);
+/// A latched dictation stops when nothing at all was said for this long,
+const NOTHING_SAID: Duration = Duration::from_secs(15);
+/// or when it has been quiet for this long since.
+const QUIET: Duration = Duration::from_secs(60);
+/// A level above this is a voice, or at least no silence.
+const LOUD: f32 = 0.4;
+/// How long the final text may take, beside three times the length of the recording.
+const PATIENCE: Duration = Duration::from_secs(30);
+/// How often to try for the input method slot while another program has it.
+const RETRY: Duration = Duration::from_secs(5);
+/// How long a text field gets to come back before its text counts as undeliverable.
+const FIELD_BACK: Duration = Duration::from_millis(500);
+
+pub enum In {
+    Request(Request, UnixStream),
+    /// From the worker with this number.
+    Heard(u32, Heard),
+    WorkerEnded(u32),
+}
+
+/// Sends to the event thread and wakes it.
+#[derive(Clone)]
+pub struct Inbox {
+    tx: Sender<In>,
+    wake: Arc<UnixStream>,
+}
+
+impl Inbox {
+    pub fn new() -> io::Result<(Inbox, Receiver<In>, UnixStream)> {
+        let (tx, rx) = channel();
+        let (wake, woken) = UnixStream::pair()?;
+        wake.set_nonblocking(true)?;
+        woken.set_nonblocking(true)?;
+        Ok((
+            Inbox {
+                tx,
+                wake: Arc::new(wake),
+            },
+            rx,
+            woken,
+        ))
+    }
+    pub fn put(&self, what: In) {
+        let _ = self.tx.send(what);
+        // A full pipe wakes it as well.
+        let _ = (&*self.wake).write(&[1]);
+    }
+}
+
+/// Shift, Ctrl, Alt and Super in the masks of a key map.
+const HOLDABLE: u32 = 1 | 4 | 8 | 64;
+
+/// Tells from the modifiers when the shortcut is let go: any that was down at the start is up again.
+#[derive(Debug, Default)]
+struct Hold {
+    first: Option<u32>,
+}
+impl Hold {
+    fn let_go(&mut self, depressed: u32) -> bool {
+        let now = depressed & HOLDABLE;
+        let first = *self.first.get_or_insert(now);
+        first == 0 || now & first != first
+    }
+}
+
+/// What the focused text field said about itself. It counts from the next `Done`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Field {
+    active: bool,
+    before_cursor: Option<char>,
+    reports_text: bool,
+    secret: bool,
+}
+
+impl Field {
+    /// The text as this field should get it. A line break in a terminal runs a command or sends a message, and
+    /// terminals do not report their text.
+    fn fit(&self, text: &str) -> String {
+        let text = if self.active && self.reports_text {
+            text.to_string()
+        } else {
+            text.split_whitespace().collect::<Vec<_>>().join(" ")
+        };
+        match self.before_cursor {
+            Some(c) if self.active && !text.is_empty() && !c.is_whitespace() && !"([{“‘\"'".contains(c) => {
+                format!(" {text}")
+            }
+            _ => text,
+        }
+    }
+}
+
+#[derive(Default)]
+struct Wayland {
+    seat: Option<WlSeat>,
+    methods: Option<ZwpInputMethodManagerV2>,
+    keyboards: Option<ZwpVirtualKeyboardManagerV1>,
+    said: Field,
+    field: Field,
+    serial: u32,
+    unavailable: bool,
+    forward: Option<ZwpVirtualKeyboardV1>,
+    mapped: bool,
+    hold: Hold,
+    let_go: bool,
+}
+
+impl Dispatch<wl_registry::WlRegistry, ()> for Wayland {
+    fn event(
+        s: &mut Self,
+        r: &wl_registry::WlRegistry,
+        e: wl_registry::Event,
+        _: &(),
+        _: &Connection,
+        q: &QueueHandle<Self>,
+    ) {
+        let wl_registry::Event::Global { name, interface, .. } = e else {
+            return;
+        };
+        match interface.as_str() {
+            "wl_seat" if s.seat.is_none() => s.seat = Some(r.bind(name, 1, q, ())),
+            "zwp_input_method_manager_v2" => s.methods = Some(r.bind(name, 1, q, ())),
+            "zwp_virtual_keyboard_manager_v1" => s.keyboards = Some(r.bind(name, 1, q, ())),
+            _ => {}
+        }
+    }
+}
+impl Dispatch<ZwpInputMethodV2, ()> for Wayland {
+    fn event(s: &mut Self, _: &ZwpInputMethodV2, e: im::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+        match e {
+            im::Event::Activate => {
+                s.said = Field {
+                    active: true,
+                    ..Field::default()
+                }
+            }
+            im::Event::Deactivate => s.said = Field::default(),
+            im::Event::SurroundingText { text, cursor, .. } => {
+                s.said.reports_text = true;
+                s.said.before_cursor = text.get(..cursor as usize).and_then(|t| t.chars().next_back());
+            }
+            im::Event::ContentType { hint, purpose } => {
+                let hint = match hint {
+                    WEnum::Value(h) => h.bits(),
+                    WEnum::Unknown(bits) => bits,
+                };
+                s.said.secret = hint & (ContentHint::HiddenText | ContentHint::SensitiveData).bits() != 0
+                    || matches!(purpose, WEnum::Value(ContentPurpose::Password | ContentPurpose::Pin));
+            }
+            im::Event::Done => {
+                s.serial += 1;
+                s.field = s.said.clone();
+            }
+            im::Event::Unavailable => s.unavailable = true,
+            _ => {}
+        }
+    }
+}
+impl Dispatch<ZwpInputMethodKeyboardGrabV2, ()> for Wayland {
+    fn event(
+        s: &mut Self,
+        _: &ZwpInputMethodKeyboardGrabV2,
+        e: grab::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        // Everything is passed on: an app that never hears Super go up ignores typing afterwards.
+        let Some(forward) = &s.forward else { return };
+        match e {
+            grab::Event::Keymap { format, fd, size } => {
+                forward.keymap(format.into(), fd.as_fd(), size);
+                s.mapped = true;
+            }
+            grab::Event::Key { time, key, state, .. } if s.mapped => forward.key(time, key, state.into()),
+            grab::Event::Modifiers {
+                mods_depressed,
+                mods_latched,
+                mods_locked,
+                group,
+                ..
+            } => {
+                if s.mapped {
+                    forward.modifiers(mods_depressed, mods_latched, mods_locked, group);
+                }
+                s.let_go |= s.hold.let_go(mods_depressed);
+            }
+            _ => {}
+        }
+    }
+}
+delegate_noop!(Wayland: ignore WlSeat);
+delegate_noop!(Wayland: ZwpInputMethodManagerV2);
+delegate_noop!(Wayland: ZwpVirtualKeyboardManagerV1);
+delegate_noop!(Wayland: ZwpVirtualKeyboardV1);
+
+/// A dictation from its start until its text is delivered.
+struct Dictation {
+    began: Instant,
+    stopped: Option<Instant>,
+    /// Started by the window, which also says when to stop.
+    by_window: bool,
+    /// The text goes to the window.
+    here: bool,
+    /// The window that had the focus when the key went up.
+    meant_for: Focused,
+    /// A text field was there at the start.
+    into_field: bool,
+    /// The app shows live text at the cursor.
+    inline: bool,
+    shown: bool,
+    /// The shortcut was tapped: this goes on until the next tap.
+    latched: bool,
+    /// When something was last heard.
+    spoke: Option<Instant>,
+    warned: bool,
+    /// The window that had the focus at the start.
+    started_in: Focused,
+}
+
+impl Dictation {
+    /// When it has to stop, and after that, when its text has to be there.
+    fn deadline(&self) -> Instant {
+        match self.stopped {
+            None => {
+                let longest = self.began + MAX_HOLD;
+                let quiet = self.spoke.map_or(self.began + NOTHING_SAID, |t| t + QUIET);
+                if self.latched { longest.min(quiet) } else { longest }
+            }
+            // A slow processor takes about as long as the recording.
+            Some(t) => t + PATIENCE + 3 * t.duration_since(self.began),
+        }
+    }
+}
+
+impl Dictation {
+    fn warning(&self) -> Option<Instant> {
+        (!self.warned && self.stopped.is_none()).then(|| self.began + MAX_HOLD - WARNING)
+    }
+}
+
+pub struct Service {
+    conn: Connection,
+    queue: EventQueue<Wayland>,
+    w: Wayland,
+    method: Option<ZwpInputMethodV2>,
+    grab: Option<ZwpInputMethodKeyboardGrabV2>,
+    retry: Option<Instant>,
+    now: Option<Dictation>,
+    /// Text for other programs that waits for a text field.
+    inserts: VecDeque<(String, UnixStream, Instant)>,
+    state: State,
+    /// The window has the focus.
+    window_focused: bool,
+    config: Config,
+    worker: Worker,
+    out: Arc<Outlet>,
+}
+
+fn other(e: impl std::fmt::Display) -> io::Error {
+    io::Error::other(e.to_string())
+}
+
+impl Service {
+    pub fn connect(config: Config, worker: Worker, out: Arc<Outlet>) -> io::Result<Service> {
+        let conn = Connection::connect_to_env().map_err(other)?;
+        let mut queue = conn.new_event_queue();
+        let qh = queue.handle();
+        conn.display().get_registry(&qh, ());
+        let mut w = Wayland::default();
+        queue.roundtrip(&mut w).map_err(other)?;
+        let (Some(seat), Some(_), Some(keyboards)) = (&w.seat, &w.methods, &w.keyboards) else {
+            return Err(other("this desktop does not let programs insert text"));
+        };
+        w.forward = Some(keyboards.create_virtual_keyboard(seat, &qh, ()));
+        let mut s = Service {
+            conn,
+            queue,
+            w,
+            method: None,
+            grab: None,
+            retry: None,
+            now: None,
+            inserts: VecDeque::new(),
+            state: State::default(),
+            window_focused: false,
+            config,
+            worker,
+            out,
+        };
+        s.take_slot()?;
+        s.prepare();
+        s.state.ready = true;
+        Ok(s)
+    }
+
+    /// Connects as the desktop's input method. Only one program can be that at a time.
+    fn take_slot(&mut self) -> io::Result<()> {
+        let (Some(seat), Some(methods)) = (&self.w.seat, &self.w.methods) else {
+            return Ok(());
+        };
+        self.w.unavailable = false;
+        (self.w.said, self.w.field, self.w.serial) = Default::default();
+        let method = methods.get_input_method(seat, &self.queue.handle(), ());
+        self.roundtrip()?;
+        if self.w.unavailable {
+            method.destroy();
+            if self.retry.is_none() {
+                log("another program is connected as the input method; trying again until it is gone");
+            }
+            self.retry = Some(Instant::now() + RETRY);
+        } else {
+            self.method = Some(method);
+            self.retry = None;
+        }
+        if self.state.blocked != self.w.unavailable {
+            self.state.blocked = self.w.unavailable;
+            self.out.state(self.state.clone());
+        }
+        Ok(())
+    }
+
+    fn roundtrip(&mut self) -> io::Result<()> {
+        self.queue.roundtrip(&mut self.w).map(|_| ()).map_err(other)
+    }
+
+    /// Runs until the desktop goes away or a client asks to quit.
+    pub fn run(&mut self, inbox: Receiver<In>, mut woken: UnixStream) -> io::Result<()> {
+        loop {
+            self.queue.dispatch_pending(&mut self.w).map_err(other)?;
+            while let Ok(what) = inbox.try_recv() {
+                match what {
+                    In::Request(Request::Quit, _) => {
+                        self.worker.end();
+                        return Ok(());
+                    }
+                    In::Request(r, from) => self.request(r, from)?,
+                    In::Heard(number, h) if number == self.worker.number => self.heard(h)?,
+                    In::WorkerEnded(number) if number == self.worker.number => self.worker_failed("it ended")?,
+                    In::Heard(..) | In::WorkerEnded(_) => {}
+                }
+            }
+            self.time_passed()?;
+            self.queue.flush().map_err(other)?;
+            let Some(read) = self.queue.prepare_read() else {
+                continue;
+            };
+            let wait = self.next_deadline().map(|t| {
+                let left = t.saturating_duration_since(Instant::now()) + Duration::from_millis(1);
+                Timespec {
+                    tv_sec: left.as_secs() as _,
+                    tv_nsec: left.subsec_nanos() as _,
+                }
+            });
+            let (desktop, inbox_woken) = {
+                let fd = read.connection_fd();
+                let mut fds = [PollFd::new(&fd, PollFlags::IN), PollFd::new(&woken, PollFlags::IN)];
+                match poll(&mut fds, wait.as_ref()) {
+                    Ok(_) | Err(rustix::io::Errno::INTR) => {}
+                    Err(e) => return Err(e.into()),
+                }
+                (!fds[0].revents().is_empty(), !fds[1].revents().is_empty())
+            };
+            if desktop {
+                match read.read() {
+                    Ok(_) => {}
+                    Err(wayland_client::backend::WaylandError::Io(e)) if e.kind() == io::ErrorKind::WouldBlock => {}
+                    Err(e) => return Err(other(e)),
+                }
+            } else {
+                drop(read);
+            }
+            if inbox_woken {
+                let mut bytes = [0; 256];
+                while matches!(woken.read(&mut bytes), Ok(n) if n > 0) {}
+            }
+        }
+    }
+
+    fn next_deadline(&self) -> Option<Instant> {
+        let hold = self.now.as_ref().map(Dictation::deadline);
+        let warning = self.now.as_ref().and_then(Dictation::warning);
+        [hold, warning, self.retry, self.inserts.front().map(|i| i.2)]
+            .into_iter()
+            .flatten()
+            .min()
+    }
+
+    fn time_passed(&mut self) -> io::Result<()> {
+        let now = Instant::now();
+        let too_long = self.now.as_ref().is_some_and(|d| now > d.deadline());
+        if too_long && self.now.as_ref().is_some_and(|d| d.stopped.is_some()) {
+            // A driver that hangs never returns.
+            self.worker_failed("the final text did not come")?;
+            return Ok(());
+        }
+        if let Some(d) = &mut self.now
+            && d.warning().is_some_and(|t| now >= t)
+        {
+            d.warned = true;
+            self.out.tell(Event::Ending(WARNING.as_secs() as u32));
+        }
+        let let_go = std::mem::take(&mut self.w.let_go);
+        if too_long {
+            self.stop()?;
+        } else if let_go {
+            self.let_go()?;
+        }
+        if self.retry.is_some_and(|t| now > t) {
+            self.take_slot()?;
+        }
+        while let Some((_, _, until)) = self.inserts.front() {
+            // The keyboard belongs to a dictation while it runs, and so does the field.
+            let can = self.w.field.active && self.now.is_none();
+            if !can && now <= *until {
+                break;
+            }
+            let Some((text, from, _)) = self.inserts.pop_front() else {
+                break;
+            };
+            let sensitive = self.w.field.secret;
+            let inserted = can && self.commit(&text)?;
+            let _ = ipc::send(&from, &Event::Inserted { inserted, sensitive });
+        }
+        Ok(())
+    }
+
+    fn request(&mut self, r: Request, from: UnixStream) -> io::Result<()> {
+        match r {
+            Request::Start => self.start(false),
+            Request::Try => self.start(true),
+            Request::Stop => self.stop(),
+            Request::Cancel => self.cancel(),
+            Request::Watch => {
+                self.out.watch(from, &self.state);
+                Ok(())
+            }
+            Request::Focus(on) => {
+                self.window_focused = on;
+                Ok(())
+            }
+            Request::Reload => {
+                self.config = Config::load();
+                self.prepare();
+                Ok(())
+            }
+            Request::Insert(text) => {
+                self.inserts.push_back((text, from, Instant::now() + FIELD_BACK));
+                Ok(())
+            }
+            Request::Gone => {
+                self.window_focused = false;
+                match &self.now {
+                    Some(d) if d.by_window => self.stop(),
+                    _ => Ok(()),
+                }
+            }
+            Request::Quit => Ok(()),
+        }
+    }
+
+    /// `by_window`: the Talk button of the window, which also says when to stop.
+    fn start(&mut self, by_window: bool) -> io::Result<()> {
+        if let Some(d) = &self.now {
+            // The second tap. A press while the shortcut is held is the keyboard repeating itself.
+            return if d.latched || d.by_window { self.stop() } else { Ok(()) };
+        }
+        // Events that came with the key press may still be on the way.
+        self.roundtrip()?;
+        let trouble = if self.state.failed {
+            Some(Trouble::ModelsFailed)
+        } else if !self.state.ready {
+            Some(Trouble::StillStarting)
+        } else if !by_window && self.method.is_none() {
+            Some(Trouble::Blocked)
+        } else if !by_window && self.w.field.secret {
+            Some(Trouble::PasswordField)
+        } else {
+            None
+        };
+        if let Some(t) = trouble {
+            self.out.tell(Event::Trouble(t));
+            return Ok(());
+        }
+        let here = by_window || self.window_focused && !self.w.field.active;
+        let inline = !here && self.w.field.active && focus::draws_live_text(&focus::focused().app);
+        let order = Order::Listen(self.config.clone());
+        // One that died a moment ago is replaced.
+        if self.worker.send(&order).is_err() {
+            self.end_worker();
+            if let Err(e) = self.worker.send(&order) {
+                log(format!("the speech process did not start: {e}"));
+                return self.give_up(Trouble::Failed);
+            }
+        }
+        if !by_window && let Some(method) = &self.method {
+            (self.w.hold, self.w.let_go, self.w.mapped) = (Hold::default(), false, false);
+            self.grab = Some(method.grab_keyboard(&self.queue.handle(), ()));
+        }
+        log(format!(
+            "listening ({})",
+            if here {
+                "window"
+            } else if self.w.field.active {
+                "text field"
+            } else {
+                "no text field, will type"
+            }
+        ));
+        self.now = Some(Dictation {
+            began: Instant::now(),
+            stopped: None,
+            by_window,
+            here,
+            meant_for: Focused::default(),
+            into_field: self.w.field.active,
+            inline,
+            shown: false,
+            latched: false,
+            spoke: None,
+            warned: false,
+            started_in: focus::focused(),
+        });
+        self.out.tell(Event::Listening { here });
+        if !here {
+            self.out.live_text_in_bubble(!inline);
+        }
+        Ok(())
+    }
+
+    /// The shortcut is up again. A tap goes on listening, and so does a lone key, whose way up COSMIC keeps to itself.
+    fn let_go(&mut self) -> io::Result<()> {
+        let Some(d) = self.now.as_mut().filter(|d| d.stopped.is_none()) else {
+            return Ok(());
+        };
+        if d.began.elapsed() > TAP {
+            return self.stop();
+        }
+        let (keys, lone) = match Setup::from_env().and_then(|s| keys::shortcut(&s)) {
+            Ok(Shortcut::Set { keys, lone }) => (keys, lone),
+            _ => (String::new(), false),
+        };
+        if !self.config.tap_latches && !lone {
+            return self.stop();
+        }
+        d.latched = true;
+        log("tapped: listening until the next tap");
+        self.release()?;
+        self.out.tell(Event::Latched { key: keys });
+        Ok(())
+    }
+    fn cancel(&mut self) -> io::Result<()> {
+        let Some(d) = &self.now else { return Ok(()) };
+        let here = d.here;
+        let _ = self.worker.send(&Order::Cancel);
+        log("canceled");
+        self.release()?;
+        self.clear_live()?;
+        self.now = None;
+        self.out.tell(Event::Final {
+            text: String::new(),
+            ms: 0,
+            here,
+        });
+        Ok(())
+    }
+    fn stop(&mut self) -> io::Result<()> {
+        let Some(d) = self.now.as_mut().filter(|d| d.stopped.is_none()) else {
+            return Ok(());
+        };
+        d.stopped = Some(Instant::now());
+        d.meant_for = focus::focused();
+        if d.latched {
+            // The user may have gone elsewhere meanwhile.
+            d.into_field = self.w.field.active;
+        }
+        let sent = self.worker.send(&Order::Stop);
+        self.out.tell(Event::Thinking);
+        self.release()?;
+        // Without the order, it would go on recording.
+        if sent.is_err() {
+            self.worker_failed("it takes no orders")
+        } else {
+            Ok(())
+        }
+    }
+
+    fn release(&mut self) -> io::Result<()> {
+        if let Some(g) = self.grab.take() {
+            g.release();
+            self.roundtrip()?;
+        }
+        Ok(())
+    }
+
+    /// Puts text into the focused field, which must be there. True when it still was afterwards.
+    fn commit(&mut self, text: &str) -> io::Result<bool> {
+        let Some(method) = &self.method else { return Ok(false) };
+        method.commit_string(text.to_string());
+        method.commit(self.w.serial);
+        self.roundtrip()?;
+        Ok(self.w.field.active)
+    }
+
+    fn heard(&mut self, h: Heard) -> io::Result<()> {
+        match h {
+            Heard::Idle => {
+                if self.now.is_none() {
+                    self.end_worker()
+                }
+            }
+            Heard::Gpu { name, testing } => {
+                (self.state.gpu, self.state.testing) = (name, testing);
+                self.out.state(self.state.clone());
+            }
+            Heard::Level(l) => {
+                if let Some(d) = self.now.as_mut().filter(|_| l > LOUD) {
+                    d.spoke = Some(Instant::now());
+                }
+                self.out.tell(Event::Level(l))
+            }
+            Heard::Live(text) => {
+                if let Some(d) = &mut self.now {
+                    d.spoke = Some(Instant::now());
+                    if d.inline && d.latched && focus::focused() != d.started_in {
+                        // The field with the live text is behind; the bubble shows it from here on.
+                        (d.inline, d.shown) = (false, false);
+                        self.out.live_text_in_bubble(true);
+                    }
+                }
+                if let (Some(d), Some(method)) = (&mut self.now, &self.method)
+                    && d.inline
+                    && self.w.field.active
+                    && !self.w.field.secret
+                {
+                    let end = text.len() as i32;
+                    method.set_preedit_string(text.clone(), end, end);
+                    method.commit(self.w.serial);
+                    d.shown = true;
+                }
+                self.out.tell(Event::Live(text));
+            }
+            Heard::Trouble(t) => {
+                if t == Trouble::ModelsFailed {
+                    self.state.failed = true;
+                    self.out.state(self.state.clone());
+                }
+                self.give_up(t)?;
+            }
+            Heard::Final(text) => self.deliver(text)?,
+        }
+        Ok(())
+    }
+
+    /// Takes the live text out of the field again.
+    /// Ends a dictation that brings no text.
+    fn give_up(&mut self, why: Trouble) -> io::Result<()> {
+        self.release()?;
+        self.clear_live()?;
+        self.now = None;
+        self.out.tell(Event::Trouble(why));
+        Ok(())
+    }
+    /// Shows what an earlier test of the graphics cards found, and has it done if there was none.
+    fn prepare(&mut self) {
+        let known = engine::remembered(&folders());
+        let wanted = self.config.use_gpu;
+        if self.worker.runs() || wanted && known.is_none() {
+            let _ = self.worker.send(&Order::Prepare(self.config.clone()));
+        } else {
+            self.state.gpu = known.flatten().filter(|_| wanted);
+            self.out.state(self.state.clone());
+        }
+    }
+    fn end_worker(&mut self) {
+        self.worker.end();
+        // Its last news come too late now.
+        self.worker.number += 1;
+        if std::mem::take(&mut self.state.testing) {
+            self.out.state(self.state.clone());
+        }
+    }
+    fn worker_failed(&mut self, how: &str) -> io::Result<()> {
+        log(format!("the speech process failed: {how}"));
+        self.end_worker();
+        if self.now.is_none() {
+            return Ok(());
+        }
+        // The driver of the graphics card is the likeliest cause, so the card has to pass the test again.
+        engine::forget(&folders());
+        self.give_up(Trouble::Failed)
+    }
+    fn clear_live(&mut self) -> io::Result<()> {
+        if self.now.as_ref().is_some_and(|d| d.shown)
+            && self.w.field.active
+            && let Some(method) = &self.method
+        {
+            method.commit(self.w.serial);
+            self.roundtrip()?;
+        }
+        Ok(())
+    }
+
+    fn deliver(&mut self, text: String) -> io::Result<()> {
+        self.release()?;
+        self.roundtrip()?;
+        let Some(d) = &self.now else { return Ok(()) };
+        // A recorder that ended by itself leaves no moment when the key went up.
+        let meant_for = d.stopped.map(|_| d.meant_for.clone());
+        let (here, into_field) = (d.here, d.into_field);
+        let ms = d.stopped.map_or(0, |t| t.elapsed().as_millis() as u32);
+        if here || text.is_empty() {
+            self.clear_live()?;
+            self.now = None;
+            self.out.tell(Event::Final { text, ms, here });
+            return Ok(());
+        }
+        // A window switch leaves a moment without a field.
+        let until = Instant::now() + FIELD_BACK;
+        while into_field && !self.w.field.active && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(20));
+            self.roundtrip()?;
+        }
+        // Text never goes into a password field, or into a window the user switched to meanwhile.
+        let moved = meant_for.is_some_and(|w| w != focus::focused());
+        let done = if self.w.field.secret || moved {
+            false
+        } else if self.w.field.active {
+            self.commit(&self.w.field.fit(&text))?
+        } else if into_field {
+            false
+        } else {
+            let text = self.w.field.fit(&text);
+            let (Some(keyboards), Some(seat)) = (self.w.keyboards.clone(), self.w.seat.clone()) else {
+                return Ok(());
+            };
+            typing::type_text(&self.conn, &mut self.queue, &mut self.w, &keyboards, &seat, &text)?;
+            true
+        };
+        self.now = None;
+        self.out.tell(Event::Final {
+            text: text.clone(),
+            ms,
+            here,
+        });
+        if !done {
+            self.out.tell(Event::Kept(text));
+            self.out.tell(Event::Trouble(Trouble::NoField));
+        }
+        log(format!("delivered: {done}, {ms} ms after letting go"));
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn letting_go_of_any_held_modifier_stops() {
+        let mut h = Hold::default();
+        assert!(!h.let_go(64), "Super is down");
+        assert!(!h.let_go(64 | 1), "Shift joined");
+        assert!(!h.let_go(64 | 2), "Caps Lock says nothing");
+        assert!(h.let_go(1), "Super went up");
+        let mut h = Hold::default();
+        assert!(!h.let_go(4 | 8));
+        assert!(h.let_go(4), "Alt of Ctrl+Alt went up");
+        assert!(Hold::default().let_go(0), "a quick tap: all up already");
+    }
+
+    #[test]
+    fn text_fits_the_field() {
+        let field = |before, reports_text| Field {
+            active: true,
+            before_cursor: before,
+            reports_text,
+            secret: false,
+        };
+        assert_eq!(field(Some('.'), true).fit("Two\nlines"), " Two\nlines");
+        assert_eq!(field(Some(' '), true).fit("Next"), "Next");
+        assert_eq!(field(Some('('), true).fit("Next"), "Next");
+        assert_eq!(
+            field(None, false).fit("rm -r\nall"),
+            "rm -r all",
+            "no line break into a terminal"
+        );
+        assert_eq!(field(Some('.'), true).fit(""), "");
+        assert_eq!(Field::default().fit("a\nb"), "a b", "typed as keys");
+    }
+}

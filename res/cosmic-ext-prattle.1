@@ -1,0 +1,48 @@
+.TH COSMIC-EXT-PRATTLE 1 "December 2026" "cosmic-ext-prattle 0.1.0" "User Commands"
+.SH NAME
+cosmic-ext-prattle \- voice typing for the COSMIC desktop
+.SH SYNOPSIS
+.B cosmic-ext-prattle
+.RB [ serve | start | quit ]
+.br
+.B cosmic-ext-prattle keys
+.RB [ install " [" \-\-replace "] | " remove " | " status ]
+.br
+.B cosmic-ext-prattle
+.RB [ \-\-version | \-\-help ]
+.SH DESCRIPTION
+Without arguments it opens the window, which turns dictation on, downloads the speech models and
+holds the settings.
+.SH COMMANDS
+.TP
+.B serve
+Run the service. The session starts it at login. It ends at once while dictation is off.
+.TP
+.B start
+Listen until the Super, Ctrl or Alt key of the shortcut goes up, then insert the text. After a tap,
+listen until it is run again.
+.TP
+.B quit
+Stop the service until the next login or start.
+.TP
+.B keys install
+Bind Super+D to
+.BR start .
+A key that already does something is left alone without
+.BR \-\-replace .
+.TP
+.B keys remove
+Put back what the key did before.
+.TP
+.B keys status
+Say what the key does now.
+.SH FILES
+.TP
+.I ~/.config/cosmic/io.github.prestonbrown.cosmic_ext_prattle
+The settings and the word list.
+.TP
+.I ~/.local/share/cosmic-ext-prattle/models
+The speech models.
+.TP
+.I ~/.cache/cosmic-ext-prattle
+Compiled graphics card programs and the result of the speed test.

@@ -1,0 +1,50 @@
+# Design
+
+Hold a key, talk, and the words appear at the cursor in any app. Everything runs on the user's computer.
+
+## Goals
+
+- Live text while talking, and an accurate final text well under a second after the key goes up.
+- Works in every app: text fields, terminals, browsers, office programs, X11 programs.
+- Uses a GPU when it is clearly faster and has room, and falls back to the CPU in the middle of a sentence.
+- Next to nothing in memory while nobody dictates: about 30 MB, no timers. The models are there only around a
+  dictation.
+- A person's own names and terms come out right without training.
+- Simple: one window that looks like a page of COSMIC Settings.
+
+Not goals: voice commands, dictating long documents hands-free, sandboxed packages (COSMIC offers the input method
+protocol only to programs outside a sandbox).
+
+## How it works
+
+- **Two models.** Nemotron 3.5 ASR Streaming writes the live text. Parakeet TDT v3 goes over the whole recording at
+  the end, and its text is the one that stays. Both run through transcribe.cpp (Vulkan or CPU).
+- **Two processes.** The service (`serve`) stays: input method, bubble, socket. The models live in a second process
+  (`listen`), which the key press starts and which is ended 30 s after the last dictation. That returns the memory and
+  the threads of the graphics driver, and a crash there costs one sentence, not the service. The recorder starts before
+  the models load, so nothing said meanwhile is lost; the live text appears about a second later than usual.
+- **Engine.** A GPU must need less than 70% of the CPU's time in a short test; the
+  result is remembered per driver, kernel and model. Its memory is freed 10 s after a dictation and filled again when
+  the next one starts. The CPU copy is loaded only when there is no such GPU, or when it fails or is late: then it
+  loses its turn, not the sentence.
+- **Input method.** The service stays connected, because Chromium apps ask for one only when they get the focus. The
+  live text is the preedit string. The final text is one commit. Windows without text input get key presses.
+- **One slot.** COSMIC allows one input method per seat. While Prattle holds it, Characters and others send their
+  text to the service (`Insert`). When another program holds it, the service tries again every 5 s and the window says so.
+- **The shortcut is COSMIC's.** It is an ordinary custom shortcut that runs `start`. The window edits the same file as
+  COSMIC Settings and reads it again every 2 s, so either shows the other's changes. Nothing else grabs keys while idle.
+- **Hold or tap.** COSMIC runs `start` on the press. The service then grabs the keyboard, passes every key on, and stops
+  when one of the modifiers that were down goes up. Up within 300 ms is a tap: the grab ends, and the next `start` stops
+  it. COSMIC does not report when the shortcut's own key goes up, so a key without Super, Ctrl, Alt or Shift can only be
+  tapped. `needs_modifier` refuses the same lone keys as COSMIC Settings.
+- **After a tap**, 15 s without a voice or 60 s of quiet end it, and the bubble has a cancel button. The text goes to the
+  window that has the focus at the second tap.
+- **Bubble.** A layer surface at the bottom of the screen: a level meter, and the live text for apps that do not draw it
+  (COSMIC's own apps, windows without text input).
+- **Words.** A word that sounds like a listed one is spelled as listed. Ordinary words change only when another listed
+  word is in the sentence. eSpeak NG says how words sound.
+
+## Privacy
+
+Sound is never written to disk. Text is kept only in memory (the last one, for the window). The log holds times and
+lengths. The only network access is the model download, which the user starts.

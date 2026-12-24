@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<component type="desktop-application">
+  <id>io.github.prestonbrown.cosmic_ext_prattle</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+
+  <name>Prattle</name>
+  <summary>Voice typing for the COSMIC™ desktop</summary>
+
+  <developer id="io.github.prestonbrown">
+    <name>Preston Brown</name>
+  </developer>
+
+  <description>
+    <p>Hold Super+D and talk, and the words appear at the cursor, in any app. Or tap it, talk, and tap it again.</p>
+    <p>
+      Speech is turned into text on this computer, on the graphics card or the processor. The speech
+      models are one download of 1.5 GB, asked for at the first start.
+    </p>
+    <p>A list of your own names and terms sets how they are spelled.</p>
+  </description>
+
+  <launchable type="desktop-id">io.github.prestonbrown.cosmic_ext_prattle.desktop</launchable>
+
+  <url type="homepage">https://github.com/prestonbrown/cosmic-ext-prattle</url>
+
+  <screenshots>
+    <screenshot type="default">
+      <caption>Talking, with the text going into COSMIC Text Editor</caption>
+      <image>https://raw.githubusercontent.com/prestonbrown/cosmic-ext-prattle/main/docs/images/bubble.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>The window</caption>
+      <image>https://raw.githubusercontent.com/prestonbrown/cosmic-ext-prattle/main/docs/images/window.png</image>
+    </screenshot>
+  </screenshots>
+
+  <content_rating type="oars-1.1"/>
+
+  <requires>
+    <display_length compare="ge">360</display_length>
+  </requires>
+  <supports>
+    <control>keyboard</control>
+    <control>pointing</control>
+    <control>voice</control>
+  </supports>
+
+  <provides>
+    <binary>cosmic-ext-prattle</binary>
+  </provides>
+
+  <releases>
+    <release version="0.1.0" date="2026-12-24">
+      <description>
+        <p>First version.</p>
+      </description>
+    </release>
+  </releases>
+</component>

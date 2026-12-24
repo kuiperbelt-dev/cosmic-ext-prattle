@@ -1,0 +1,628 @@
+//! The window: the switch, a place to try it, and the settings. It talks to the service over the socket and keeps
+//! working while that is off.
+
+mod setup;
+mod view;
+
+use std::os::unix::net::UnixStream;
+use std::process::{Command, Stdio};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+use std::time::Duration;
+
+use cosmic::app::context_drawer::{self, ContextDrawer};
+use cosmic::app::{Core, Task};
+use cosmic::iced::platform_specific::shell::wayland::commands::keyboard_shortcuts_inhibit::inhibit_shortcuts;
+use cosmic::iced::platform_specific::shell::wayland::keymap::key_to_keysym;
+use cosmic::iced::{Size, Subscription, event, keyboard, window};
+use cosmic::widget::{self, about::About, text_editor};
+use cosmic::{Application, ApplicationExt, Element};
+use dictation_core::download;
+
+use crate::config::{Config, add_words, folders};
+use crate::ipc::{self, Event, Request, State};
+use crate::keys::{self, Setup, Shortcut};
+use crate::mic::{self, Microphone};
+use crate::{APP_ID, NAME, fl, meter};
+use setup::Download;
+
+const REPOSITORY: &str = env!("CARGO_PKG_REPOSITORY");
+/// How often the window looks for a service that is not there.
+const LOOK: Duration = Duration::from_millis(500);
+/// How often the shortcut and the microphones are read again, for changes made in COSMIC Settings.
+const REREAD: Duration = Duration::from_secs(2);
+
+/// The connection that receives the service's events. The focus is reported on it, so it ends with the window.
+static WATCH: Mutex<Option<UnixStream>> = Mutex::new(None);
+static FOCUSED: AtomicBool = AtomicBool::new(false);
+
+pub fn run() -> cosmic::iced::Result {
+    let settings = cosmic::app::Settings::default()
+        .size(Size::new(640.0, 760.0))
+        .size_limits(cosmic::iced::Limits::NONE.min_width(400.0).min_height(360.0));
+    cosmic::app::run_single_instance::<Window>(settings, Flags)
+}
+
+/// No launch arguments: a second start brings the window to the front.
+#[derive(Clone)]
+pub struct Flags;
+impl cosmic::app::CosmicFlags for Flags {
+    type SubCommand = String;
+    type Args = Vec<String>;
+}
+
+#[derive(Debug, Clone)]
+pub enum Message {
+    Service(Event),
+    ServiceGone,
+    Focus(bool),
+    Enable(bool),
+    Talk,
+    Edit(text_editor::Action),
+    UseShortcut {
+        replace: bool,
+    },
+    /// Waits for new keys, or no longer.
+    Record(bool),
+    Pressed(
+        keyboard::Key,
+        keyboard::Location,
+        keyboard::key::Physical,
+        keyboard::Modifiers,
+    ),
+    Released(keyboard::key::Physical),
+    Held(keyboard::Modifiers),
+    /// Takes the keys that run something else.
+    TakeKeys,
+    Taps(bool),
+    Microphone(usize),
+    Marks(bool),
+    Gpu(bool),
+    Page(Page),
+    Typed(String),
+    AddWord,
+    RemoveWord(usize),
+    Download,
+    Repair,
+    Downloaded(setup::Step),
+    CancelDownload,
+    Reread,
+    Found {
+        shortcut: Option<Shortcut>,
+        microphones: Vec<Microphone>,
+    },
+    ToggleAbout,
+    Open(String),
+    CloseNote,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Page {
+    Main,
+    Words,
+}
+
+/// The dictation the Try it box shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Trying {
+    No,
+    Listening,
+    Thinking,
+}
+
+/// The new shortcut being pressed.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Recording {
+    held: keyboard::Modifiers,
+    /// The key as COSMIC names it, its keysym, and the button that sent it.
+    key: Option<(String, u32, keyboard::key::Physical)>,
+    /// These keys cannot be used, and why.
+    refused: Option<String>,
+    /// These keys run something else: the keys, and what.
+    taken: Option<(String, String)>,
+}
+
+impl Recording {
+    /// The keys pressed so far, as COSMIC's files spell them.
+    fn keys(&self) -> String {
+        let m = &self.held;
+        let mods = [
+            (m.logo(), "Super"),
+            (m.control(), "Ctrl"),
+            (m.alt(), "Alt"),
+            (m.shift(), "Shift"),
+        ];
+        let mut words: Vec<&str> = mods.iter().filter(|(on, _)| *on).map(|(_, name)| *name).collect();
+        if let Some((key, ..)) = &self.key {
+            words.push(key);
+        }
+        words.join("+")
+    }
+}
+
+pub struct Window {
+    core: Core,
+    config: Config,
+    /// The models are there.
+    set_up: bool,
+    /// None: the service does not run.
+    service: Option<State>,
+    page: Page,
+    trying: Trying,
+    levels: meter::Levels,
+    text: text_editor::Content<cosmic::Renderer>,
+    shortcut: Option<Shortcut>,
+    recording: Option<Recording>,
+    microphones: Vec<Microphone>,
+    typed: String,
+    download: Download,
+    note: Option<String>,
+    about: About,
+    about_open: bool,
+    /// Switched on while the service was still ending.
+    start_again: bool,
+}
+
+fn about() -> About {
+    About::default()
+        .name(NAME)
+        .icon(widget::icon::from_name(APP_ID))
+        .version(env!("CARGO_PKG_VERSION"))
+        .author("Preston Brown")
+        .comments(fl!("about-comments"))
+        .license("GPL-3.0-or-later")
+        .license_url("https://spdx.org/licenses/GPL-3.0-or-later.html")
+        .links([
+            (fl!("about-repository"), REPOSITORY.to_owned()),
+            (fl!("about-support"), format!("{REPOSITORY}/issues")),
+            (
+                format!("{}: Nemotron 3.5 ASR", fl!("about-models")),
+                "https://huggingface.co/nvidia/nemotron-3.5-asr-streaming-0.6b".to_owned(),
+            ),
+            (
+                format!("{}: Parakeet TDT v3", fl!("about-models")),
+                "https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3".to_owned(),
+            ),
+        ])
+}
+
+/// Sends one request on a connection of its own. The service may be off, which is no error here.
+fn ask(r: Request) {
+    let _ = ipc::connect().and_then(|s| ipc::send(&s, &r));
+}
+
+fn report_focus() {
+    if let Some(s) = &*WATCH.lock().unwrap_or_else(|e| e.into_inner()) {
+        let _ = ipc::send(s, &Request::Focus(FOCUSED.load(SeqCst)));
+    }
+}
+
+fn reread() -> Task<Message> {
+    cosmic::task::future(async {
+        tokio::task::spawn_blocking(|| Message::Found {
+            shortcut: Setup::from_env().and_then(|s| keys::shortcut(&s)).ok(),
+            microphones: mic::list(),
+        })
+        .await
+        .unwrap_or(Message::Reread)
+    })
+}
+
+fn open(program: &str, arg: &str) -> std::io::Result<()> {
+    let mut child = Command::new(program)
+        .arg(arg)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .spawn()?;
+    std::thread::spawn(move || child.wait());
+    Ok(())
+}
+
+impl Window {
+    /// Changes a setting, saves it and tells the service.
+    fn change(&mut self, how: impl FnOnce(&mut Config)) {
+        how(&mut self.config);
+        match self.config.save() {
+            Ok(()) => ask(Request::Reload),
+            Err(e) => self.note = Some(fl!("trouble-save", why = e.to_string())),
+        }
+    }
+    fn enable(&mut self, on: bool) {
+        self.change(|c| c.enabled = on);
+        if !on {
+            ask(Request::Quit);
+        } else if self.service.is_none() {
+            self.start_service();
+        } else {
+            self.start_again = true;
+        }
+    }
+    fn start_service(&mut self) {
+        if let Err(e) = crate::spawn(&["serve"]) {
+            self.note = Some(e.to_string());
+        }
+    }
+    fn use_shortcut(&mut self, replace: bool) {
+        match Setup::from_env().and_then(|s| keys::install(&s, replace)) {
+            // A key that is taken shows in its row.
+            Ok(_) => {}
+            Err(e) => self.note = Some(e),
+        }
+    }
+    /// The keys are up again: they become the shortcut, unless something speaks against them.
+    fn recorded(&mut self, replace: bool) -> Task<Message> {
+        let Some(r) = &mut self.recording else {
+            return Task::none();
+        };
+        let keys = match &r.taken {
+            Some((keys, _)) => keys.clone(),
+            None => r.keys(),
+        };
+        if r.taken.is_none() && r.held.is_empty() && r.key.as_ref().is_some_and(|k| keys::needs_modifier(k.1)) {
+            *r = Recording {
+                refused: Some(keys),
+                ..Recording::default()
+            };
+            return Task::none();
+        }
+        match Setup::from_env().and_then(|s| keys::change(&s, &keys, replace)) {
+            Ok(report) => {
+                if let Some(runs) = report.runs {
+                    *r = Recording {
+                        taken: Some((keys, runs)),
+                        ..Recording::default()
+                    };
+                    return inhibit_shortcuts(false).discard();
+                }
+            }
+            Err(e) => self.note = Some(e),
+        }
+        self.recording = None;
+        Task::batch([inhibit_shortcuts(false).discard(), reread()])
+    }
+    fn show_text(&mut self, text: &str) {
+        self.text = text_editor::Content::with_text(text);
+    }
+    fn event(&mut self, e: Event) {
+        match e {
+            Event::State(s) => {
+                if self.service.is_none() {
+                    report_focus();
+                }
+                self.service = Some(s);
+            }
+            Event::Listening { here: true } => {
+                self.trying = Trying::Listening;
+                self.levels = meter::Levels::default();
+                self.note = None;
+                self.show_text("");
+            }
+            Event::Level(l) if self.trying == Trying::Listening => self.levels.push(l),
+            Event::Live(t) if self.trying == Trying::Listening => self.show_text(&t),
+            Event::Kept(t) if self.trying == Trying::No => self.show_text(&t),
+            Event::Thinking if self.trying == Trying::Listening => self.trying = Trying::Thinking,
+            Event::Final { text, here: true, .. } => {
+                self.trying = Trying::No;
+                self.show_text(&text);
+            }
+            Event::Trouble(t) => {
+                self.trying = Trying::No;
+                self.note = Some(crate::service::trouble(t));
+            }
+            _ => {}
+        }
+    }
+}
+
+impl Application for Window {
+    type Executor = cosmic::executor::Default;
+    type Flags = Flags;
+    type Message = Message;
+    const APP_ID: &'static str = APP_ID;
+
+    fn core(&self) -> &Core {
+        &self.core
+    }
+    fn core_mut(&mut self) -> &mut Core {
+        &mut self.core
+    }
+    fn init(mut core: Core, _: Flags) -> (Self, Task<Message>) {
+        crate::fl::init();
+        core.set_header_title(NAME.into());
+        let config = Config::load();
+        let mut w = Window {
+            core,
+            set_up: download::present(&folders().models),
+            config,
+            service: None,
+            page: Page::Main,
+            trying: Trying::No,
+            levels: meter::Levels::default(),
+            text: text_editor::Content::new(),
+            shortcut: None,
+            recording: None,
+            microphones: vec![],
+            typed: String::new(),
+            download: Download::default(),
+            note: None,
+            about: about(),
+            about_open: false,
+            start_again: false,
+        };
+        // A second `serve` ends by itself when one is running.
+        if w.config.enabled && w.set_up && ipc::connect().is_err() {
+            let _ = crate::spawn(&["serve"]);
+        }
+        let title = match w.core.main_window_id() {
+            Some(id) => w.set_window_title(NAME.into(), id),
+            None => Task::none(),
+        };
+        (w, Task::batch([title, reread()]))
+    }
+    /// A second start lands here.
+    fn dbus_activation(&mut self, _: cosmic::dbus_activation::Message) -> Task<Message> {
+        self.core.main_window_id().map_or_else(Task::none, window::gain_focus)
+    }
+    fn context_drawer(&self) -> Option<ContextDrawer<'_, Message>> {
+        self.about_open
+            .then(|| context_drawer::about(&self.about, |url| Message::Open(url.to_owned()), Message::ToggleAbout))
+    }
+    fn on_escape(&mut self) -> Task<Message> {
+        if self.recording.is_some() {
+            return self.update(Message::Record(false));
+        }
+        if self.about_open {
+            return self.update(Message::ToggleAbout);
+        } else {
+            self.page = Page::Main;
+        }
+        Task::none()
+    }
+    fn subscription(&self) -> Subscription<Message> {
+        let focus = event::listen_with(|e, _, _| match e {
+            event::Event::Window(window::Event::Focused) => Some(Message::Focus(true)),
+            event::Event::Window(window::Event::Unfocused) => Some(Message::Focus(false)),
+            _ => None,
+        });
+        let keys = if self.recording.as_ref().is_some_and(|r| r.taken.is_none()) {
+            event::listen_with(key_event)
+        } else {
+            Subscription::none()
+        };
+        Subscription::batch([
+            keys,
+            focus,
+            service_events(),
+            cosmic::iced::time::every(REREAD).map(|_| Message::Reread),
+        ])
+    }
+    fn update(&mut self, message: Message) -> Task<Message> {
+        match message {
+            Message::Service(e) => self.event(e),
+            Message::ServiceGone => {
+                self.service = None;
+                if std::mem::take(&mut self.start_again) && self.config.enabled {
+                    self.start_service();
+                }
+                self.trying = Trying::No;
+            }
+            Message::Focus(on) => {
+                FOCUSED.store(on, SeqCst);
+                report_focus();
+                if !on && self.recording.as_ref().is_some_and(|r| r.taken.is_none()) {
+                    return self.update(Message::Record(false));
+                }
+            }
+            Message::Enable(on) => self.enable(on),
+            Message::Talk => ask(if self.trying == Trying::No {
+                Request::Try
+            } else {
+                Request::Stop
+            }),
+            // Keys pressed for the shortcut are not text.
+            Message::Edit(_) if self.recording.is_some() => {}
+            Message::Edit(action) => self.text.perform(action),
+            Message::UseShortcut { replace } => {
+                self.use_shortcut(replace);
+                return reread();
+            }
+            Message::Record(on) => {
+                self.recording = on.then(Recording::default);
+                // COSMIC lets the window have keys that are shortcuts now.
+                return inhibit_shortcuts(on).discard();
+            }
+            Message::Held(held) => {
+                if let Some(r) = self.recording.as_mut().filter(|r| r.key.is_none()) {
+                    r.held = held;
+                }
+            }
+            Message::Pressed(key, location, button, held) => {
+                if let Some(r) = self.recording.as_mut().filter(|r| r.key.is_none()) {
+                    match key_name(key, location, button) {
+                        Some((name, sym)) => {
+                            (r.key, r.held, r.refused) = (Some((name, sym, button)), held, None);
+                        }
+                        None => r.refused = Some(String::new()),
+                    }
+                }
+            }
+            Message::Released(button) => {
+                if self
+                    .recording
+                    .as_ref()
+                    .and_then(|r| r.key.as_ref())
+                    .is_some_and(|k| k.2 == button)
+                {
+                    return self.recorded(false);
+                }
+            }
+            Message::TakeKeys => return self.recorded(true),
+            Message::Taps(on) => self.change(|c| c.tap_latches = on),
+            Message::Microphone(i) => {
+                // The first entry is the system's default.
+                let name = i
+                    .checked_sub(1)
+                    .and_then(|i| self.microphones.get(i))
+                    .map(|m| m.name.clone());
+                self.change(|c| c.microphone = name.unwrap_or_default());
+            }
+            Message::Marks(on) => self.change(|c| c.spoken_marks = on),
+            Message::Gpu(on) => self.change(|c| c.use_gpu = on),
+            Message::Page(p) => self.page = p,
+            Message::Typed(t) => self.typed = t,
+            Message::AddWord => {
+                let typed = std::mem::take(&mut self.typed);
+                self.change(|c| add_words(&mut c.words, &typed));
+            }
+            Message::RemoveWord(i) => self.change(|c| {
+                if i < c.words.len() {
+                    c.words.remove(i);
+                }
+            }),
+            Message::Download => return self.download.start(false),
+            Message::Repair => {
+                // The service that could not load them ends; a new one starts when the files are right.
+                ask(Request::Quit);
+                self.set_up = false;
+                return self.download.start(true);
+            }
+            Message::CancelDownload => self.download.cancel(),
+            Message::Downloaded(step) => {
+                if self.download.step(step) {
+                    self.set_up = true;
+                    self.use_shortcut(false);
+                    self.enable(true);
+                    return reread();
+                }
+            }
+            Message::Reread => return reread(),
+            Message::Found { shortcut, microphones } => {
+                self.shortcut = shortcut;
+                self.microphones = microphones;
+            }
+            Message::ToggleAbout => {
+                self.about_open = !self.about_open;
+                self.core.set_show_context(self.about_open);
+            }
+            Message::Open(url) => {
+                if let Err(e) = open("xdg-open", &url) {
+                    self.note = Some(e.to_string());
+                }
+            }
+            Message::CloseNote => self.note = None,
+        }
+        Task::none()
+    }
+    fn view(&self) -> Element<'_, Message> {
+        view::view(self)
+    }
+}
+
+/// COSMIC's name of a key, and its keysym.
+fn key_name(
+    key: keyboard::Key,
+    location: keyboard::Location,
+    button: keyboard::key::Physical,
+) -> Option<(String, u32)> {
+    if let Some(sym) = key_to_keysym(key, location) {
+        return Some((xkbcommon::xkb::keysym_get_name(sym.raw().into()), sym.raw()));
+    }
+    // The toolkit has no name for what F13 and up send.
+    let keyboard::key::Physical::Code(code) = button else {
+        return None;
+    };
+    let name = keys::function_key(&format!("{code:?}"))?;
+    let sym = xkbcommon::xkb::keysym_from_name(name, xkbcommon::xkb::KEYSYM_NO_FLAGS);
+    Some((name.to_string(), sym.raw()))
+}
+
+fn key_event(e: event::Event, _: event::Status, _: window::Id) -> Option<Message> {
+    use keyboard::Event::{KeyPressed, KeyReleased, ModifiersChanged};
+    use keyboard::key::{Key, Named};
+    let modifier = |k: &Key| matches!(k, Key::Named(Named::Super | Named::Alt | Named::Control | Named::Shift));
+    match e {
+        event::Event::Keyboard(KeyPressed {
+            key,
+            location,
+            physical_key,
+            modifiers,
+            ..
+        }) if !modifier(&key) => match key {
+            Key::Named(Named::Escape) if modifiers.is_empty() => Some(Message::Record(false)),
+            key => Some(Message::Pressed(key, location, physical_key, modifiers)),
+        },
+        event::Event::Keyboard(KeyReleased { key, physical_key, .. }) if !modifier(&key) => {
+            Some(Message::Released(physical_key))
+        }
+        event::Event::Keyboard(ModifiersChanged(m)) => Some(Message::Held(m)),
+        _ => None,
+    }
+}
+
+/// The service's events, for as long as the window is open: connects again whenever the service comes back.
+fn service_events() -> Subscription<Message> {
+    use cosmic::iced::futures::{SinkExt, channel::mpsc::Sender};
+    struct Events;
+    Subscription::run_with(std::any::TypeId::of::<Events>(), |_| {
+        cosmic::iced::stream::channel(32, |mut to: Sender<Message>| async move {
+            let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+            std::thread::spawn(move || {
+                loop {
+                    let watch = ipc::connect().and_then(|s| {
+                        ipc::send(&s, &Request::Watch)?;
+                        Ok((s.try_clone()?, s))
+                    });
+                    if let Ok((keep, events)) = watch {
+                        *WATCH.lock().unwrap_or_else(|e| e.into_inner()) = Some(keep);
+                        for e in ipc::receive(events) {
+                            if tx.send(Message::Service(e)).is_err() {
+                                return;
+                            }
+                        }
+                        *WATCH.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                        if tx.send(Message::ServiceGone).is_err() {
+                            return;
+                        }
+                    }
+                    if tx.is_closed() {
+                        return;
+                    }
+                    std::thread::sleep(LOOK);
+                }
+            });
+            while let Some(m) = rx.recv().await {
+                if to.send(m).await.is_err() {
+                    return;
+                }
+            }
+        })
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use keyboard::Modifiers;
+
+    #[test]
+    fn pressed_keys_are_spelled_as_cosmic_does() {
+        let r = |held, key: Option<&str>| Recording {
+            held,
+            key: key.map(|k| {
+                (
+                    k.to_string(),
+                    0,
+                    keyboard::key::Physical::Code(keyboard::key::Code::KeyD),
+                )
+            }),
+            ..Recording::default()
+        };
+        assert_eq!(r(Modifiers::LOGO, Some("d")).keys(), "Super+d");
+        assert_eq!(
+            r(Modifiers::SHIFT | Modifiers::ALT | Modifiers::CTRL, Some("F5")).keys(),
+            "Ctrl+Alt+Shift+F5"
+        );
+        assert_eq!(r(Modifiers::empty(), Some("F13")).keys(), "F13");
+        assert_eq!(r(Modifiers::LOGO, None).keys(), "Super", "so far");
+    }
+}

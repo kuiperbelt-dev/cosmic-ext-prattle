@@ -1,0 +1,22 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: cosmic-ext-prattle
+Upstream-Contact: Preston Brown <7024735+prestonbrown@users.noreply.github.com>
+Comment: The Rust crates linked into the program, with their licenses, are listed in
+ THIRD-PARTY-LICENSES.md (installed under /usr/share/doc/cosmic-ext-prattle/).
+ The program links the eSpeak NG library (GPL-3.0-or-later). The speech models are not part of this
+ package; the program downloads them when the user asks: Nemotron 3.5 ASR Streaming 0.6B by NVIDIA
+ under OpenMDW-1.1, and Parakeet TDT 0.6B v3 by NVIDIA under CC-BY-4.0.
+
+Files: *
+Copyright: 2026 Preston Brown <7024735+prestonbrown@users.noreply.github.com>
+License: GPL-3.0+
+
+Files: crates/dictation-core/src/probe.wav
+Copyright: none
+License: public-domain
+ The first seconds of a recording of President Kennedy's inaugural address, January 20, 1961, a work of
+ the United States government. The program times the graphics card with it.
+
+License: GPL-3.0+
+ On Debian systems, the full text of the GNU General Public License version 3
+ is in /usr/share/common-licenses/GPL-3.

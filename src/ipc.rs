@@ -1,0 +1,175 @@
+//! The control socket of the service. Each line is one JSON value.
+//!
+//! The shortcut's `start`, the window and other programs send `Request`s. A client that asked to `Watch` gets every
+//! `Event` from then on, first the current state.
+
+use serde::{Deserialize, Serialize};
+use std::io::{self, BufRead, BufReader, Write};
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::PathBuf;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Request {
+    /// The shortcut: listen until its Super, Ctrl or Alt key goes up.
+    Start,
+    /// The window's Talk button: listen until `Stop`, with the text going to the window.
+    Try,
+    Stop,
+    /// Ends a dictation without a text.
+    Cancel,
+    Watch,
+    /// From the window: whether it has the focus.
+    Focus(bool),
+    /// The settings changed.
+    Reload,
+    /// Puts text into the focused field for a program that cannot, because only one input method can be connected.
+    /// Answered with `Inserted`.
+    Insert(String),
+    Quit,
+    /// The window's connection ended. Not sent: the service tells itself.
+    #[serde(skip)]
+    Gone,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Event {
+    State(State),
+    /// Dictation began. `here`: the text goes to the window.
+    Listening {
+        here: bool,
+    },
+    /// The shortcut was tapped: it listens until the next tap of `key`.
+    Latched {
+        key: String,
+    },
+    /// The longest recording is nearly reached: it stops in this many seconds.
+    Ending(u32),
+    /// Loudness, 0 to 1.
+    Level(f32),
+    Live(String),
+    /// The recording is over and the final text is being made.
+    Thinking,
+    Final {
+        text: String,
+        ms: u32,
+        here: bool,
+    },
+    /// A text that could not be put anywhere. The window shows it.
+    Kept(String),
+    Trouble(Trouble),
+    Inserted {
+        inserted: bool,
+        sensitive: bool,
+    },
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct State {
+    pub ready: bool,
+    /// Another program holds the desktop's one input method slot.
+    pub blocked: bool,
+    /// The graphics card in use; none: the processor.
+    pub gpu: Option<String>,
+    /// A graphics card is being tested; until then the processor works.
+    pub testing: bool,
+    /// The speech models did not load.
+    pub failed: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Trouble {
+    StillStarting,
+    Blocked,
+    /// The recorder ended or never started.
+    NoMicrophone,
+    /// The microphone sends nothing but silence.
+    Silent,
+    PasswordField,
+    /// The field is gone; the text is kept in the window.
+    NoField,
+    ModelsFailed,
+    /// The process with the models ended or hung.
+    Failed,
+}
+
+/// Gives a test its own service.
+const SOCKET_VAR: &str = "PRATTLE_SOCKET";
+
+pub fn socket_path() -> io::Result<PathBuf> {
+    if let Some(p) = std::env::var_os(SOCKET_VAR) {
+        return Ok(p.into());
+    }
+    let dir = std::env::var_os("XDG_RUNTIME_DIR").ok_or_else(|| io::Error::other("XDG_RUNTIME_DIR is not set"))?;
+    Ok(PathBuf::from(dir).join(format!("{}.sock", crate::BINARY)))
+}
+
+/// Makes this process the service. None when one is running already. The lock is held as long as the file lives.
+pub fn claim() -> io::Result<Option<(std::fs::File, UnixListener)>> {
+    let socket = socket_path()?;
+    let lock = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(socket.with_extension("lock"))?;
+    match lock.try_lock() {
+        Ok(()) => {}
+        Err(std::fs::TryLockError::WouldBlock) => return Ok(None),
+        Err(std::fs::TryLockError::Error(e)) => return Err(e),
+    }
+    let _ = std::fs::remove_file(&socket);
+    Ok(Some((lock, UnixListener::bind(socket)?)))
+}
+
+pub fn connect() -> io::Result<UnixStream> {
+    UnixStream::connect(socket_path()?)
+}
+
+pub fn send(mut to: &UnixStream, what: &impl Serialize) -> io::Result<()> {
+    let mut line = serde_json::to_vec(what)?;
+    line.push(b'\n');
+    to.write_all(&line)
+}
+
+/// The values that arrive on `from`, until it closes. Lines this version does not know are skipped.
+pub fn receive<T: for<'a> Deserialize<'a>>(from: UnixStream) -> impl Iterator<Item = T> {
+    BufReader::new(from)
+        .lines()
+        .map_while(Result::ok)
+        .filter_map(|l| serde_json::from_str(&l).ok())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_lines_other_programs_send_are_understood() {
+        let (a, b) = UnixStream::pair().unwrap();
+        (&a).write_all(b"\"start\"\nnonsense\n{\"insert\":\"two\\nlines\"}\n")
+            .unwrap();
+        drop(a);
+        assert_eq!(
+            receive::<Request>(b).collect::<Vec<_>>(),
+            [Request::Start, Request::Insert("two\nlines".into())]
+        );
+    }
+
+    #[test]
+    fn an_answer_is_one_line() {
+        let (a, b) = UnixStream::pair().unwrap();
+        send(
+            &a,
+            &Event::Inserted {
+                inserted: true,
+                sensitive: false,
+            },
+        )
+        .unwrap();
+        drop(a);
+        let lines: Vec<String> = BufReader::new(b).lines().map(Result::unwrap).collect();
+        assert_eq!(lines, [r#"{"inserted":{"inserted":true,"sensitive":false}}"#]);
+    }
+}
