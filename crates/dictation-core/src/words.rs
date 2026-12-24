@@ -51,6 +51,18 @@ fn letters(name: &str) -> String {
     }
 }
 
+/// The word with a short vowel: "pradle" sounds like "cradle", "praddle" like "saddle". The speech model cannot know
+/// which one a name wants.
+fn doubled(word: &str) -> Option<String> {
+    let c: Vec<char> = word.chars().collect();
+    let vowel = |i: usize| c.get(i).is_some_and(|c| "aeiouy".contains(*c));
+    let at = (1..c.len()).find(|&i| {
+        let ends_in_le = i + 3 == c.len() && c[i + 1..] == ['l', 'e'];
+        vowel(i - 1) && !vowel(i) && !"hwx".contains(c[i]) && (vowel(i + 1) || ends_in_le)
+    })?;
+    Some(c[..=at].iter().chain(&c[at..]).collect())
+}
+
 fn distance(a: &[char], b: &[char]) -> usize {
     let mut p: Vec<usize> = (0..=b.len()).collect();
     for (i, x) in a.iter().enumerate() {
@@ -219,6 +231,8 @@ impl Words {
                 }
                 let p = self.sound(said);
                 let ordinary = said.split(' ').all(|w| self.known(w));
+                let short = (!ordinary && count == 1).then(|| doubled(&flat)).flatten();
+                let short = short.map(|w| self.sound(&w));
                 for (word, (name, q)) in self.list.iter().enumerate() {
                     if !ordinary && flat.len() >= 6 {
                         let (a, b): (Vec<char>, Vec<char>) =
@@ -237,11 +251,13 @@ impl Words {
                             continue;
                         }
                     }
-                    if q.len() < 4 || p.len().abs_diff(q.len()) > 2 {
+                    if q.len() < 4 {
                         continue;
                     }
-                    let d = distance(&p, q) as f32 / p.len().max(q.len()) as f32;
-                    if d <= if ordinary { NEAR } else { NEAR_UNKNOWN } {
+                    let far = |p: &[char]| distance(p, q) as f32 / p.len().max(q.len()) as f32;
+                    let as_written = Some(far(&p)).filter(|d| *d <= if ordinary { NEAR } else { NEAR_UNKNOWN });
+                    let d = as_written.or_else(|| short.as_deref().map(far).filter(|d| *d <= NEAR));
+                    if let Some(d) = d {
                         hits.push(Hit {
                             rank: d - 0.02 * count as f32,
                             first: i,
@@ -288,6 +304,15 @@ impl Words {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_doubled_consonant_makes_the_vowel_short() {
+        assert_eq!(doubled("pradle").as_deref(), Some("praddle"));
+        assert_eq!(doubled("voron").as_deref(), Some("vorron"));
+        assert_eq!(doubled("prattle"), None);
+        assert_eq!(doubled("klipp"), None);
+        assert_eq!(doubled("a"), None);
+    }
+
     /// One test: espeak has global state and cargo runs tests on several threads.
     #[test]
     fn names_are_fixed_and_ordinary_text_is_left_alone() {
@@ -339,6 +364,17 @@ mod tests {
         assert_eq!(w.fix("The rp is fine.").0, "The rp is fine.");
         w.set(&list(&["Kalico"]));
         assert_eq!(w.fix("Helix screen runs kaliko.").0, "Helix screen runs Kalico.");
+        w.set(&list(&["Prattle"]));
+        for (said, want) in [
+            ("How's Pradle working right now?", "How's Prattle working right now?"),
+            (
+                "They prattle in the cradle by the saddle.",
+                "They prattle in the cradle by the saddle.",
+            ),
+            ("Mr. Pratt and Ms. Brandel left.", "Mr. Pratt and Ms. Brandel left."),
+        ] {
+            assert_eq!(w.fix(said).0, want)
+        }
         w.set(&[]);
         assert_eq!(w.fix("Helix screen runs kaliko.").0, "Helix screen runs kaliko.");
     }

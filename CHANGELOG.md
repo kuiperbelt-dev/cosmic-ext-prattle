@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1 (not released yet)
+
+- Your words: a name is also recognized when it was written with one consonant too few, such as "Pradle" for "Prattle".
+
 ## 0.2.0 (2026-12-24)
 
 - One dictation can be half an hour long. After about 20 seconds, finished sentences go in while you talk on.

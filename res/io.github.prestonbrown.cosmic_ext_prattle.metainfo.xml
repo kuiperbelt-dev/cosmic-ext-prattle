@@ -52,6 +52,11 @@
   </provides>
 
   <releases>
+    <release version="0.2.1" date="2026-12-24">
+      <description>
+        <p>Names in your word list are recognized in more spellings.</p>
+      </description>
+    </release>
     <release version="0.2.0" date="2026-12-24">
       <description>
         <p>A dictation can be half an hour long. Finished sentences go in while you talk on.</p>
