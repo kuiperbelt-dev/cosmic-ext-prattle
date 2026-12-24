@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.1 (not released yet)
+## 0.1.1 (2026-12-24)
 
 - A rising tone tells you when to start talking, and a falling one that it stopped listening. "Sounds" in the settings
   turns them off.
