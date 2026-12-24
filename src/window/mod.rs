@@ -77,6 +77,7 @@ pub enum Message {
     Taps(bool),
     Microphone(usize),
     Marks(bool),
+    Tones(bool),
     Gpu(bool),
     Page(Page),
     Typed(String),
@@ -150,6 +151,8 @@ pub struct Window {
     page: Page,
     trying: Trying,
     levels: meter::Levels,
+    /// The microphone hears; until then talking is lost.
+    hears: bool,
     text: text_editor::Content<cosmic::Renderer>,
     shortcut: Option<Shortcut>,
     recording: Option<Recording>,
@@ -294,9 +297,11 @@ impl Window {
             Event::Listening { here: true } => {
                 self.trying = Trying::Listening;
                 self.levels = meter::Levels::default();
+                self.hears = false;
                 self.note = None;
                 self.show_text("");
             }
+            Event::Hearing => self.hears = true,
             Event::Level(l) if self.trying == Trying::Listening => self.levels.push(l),
             Event::Live(t) if self.trying == Trying::Listening => self.show_text(&t),
             Event::Kept(t) if self.trying == Trying::No => self.show_text(&t),
@@ -338,6 +343,7 @@ impl Application for Window {
             page: Page::Main,
             trying: Trying::No,
             levels: meter::Levels::default(),
+            hears: false,
             text: text_editor::Content::new(),
             shortcut: None,
             recording: None,
@@ -467,6 +473,7 @@ impl Application for Window {
                 self.change(|c| c.microphone = name.unwrap_or_default());
             }
             Message::Marks(on) => self.change(|c| c.spoken_marks = on),
+            Message::Tones(on) => self.change(|c| c.tones = on),
             Message::Gpu(on) => self.change(|c| c.use_gpu = on),
             Message::Page(p) => self.page = p,
             Message::Typed(t) => self.typed = t,

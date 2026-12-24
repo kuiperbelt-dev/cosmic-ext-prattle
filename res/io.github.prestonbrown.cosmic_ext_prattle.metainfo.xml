@@ -52,6 +52,11 @@
   </provides>
 
   <releases>
+    <release version="0.1.1" date="2026-12-24">
+      <description>
+        <p>Tones when it starts and stops listening, and the bubble says when the microphone is ready.</p>
+      </description>
+    </release>
     <release version="0.1.0" date="2026-12-24">
       <description>
         <p>First version.</p>

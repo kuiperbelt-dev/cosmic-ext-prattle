@@ -26,6 +26,8 @@ const TOO_SHORT: usize = RATE * 3 / 10;
 const BEHIND: usize = RATE * 3 / 2;
 /// A place that starts by hearing everything again has this long to catch up.
 const CATCH_UP: Duration = Duration::from_secs(6);
+/// A microphone that sends exact silence for this long is not waking up: it is muted, or cuts out quiet sound.
+const WAKES: usize = RATE;
 /// A muted microphone sends samples below this.
 const SILENCE: f32 = 0.0005;
 
@@ -59,6 +61,8 @@ pub enum Heard {
         name: Option<String>,
         testing: bool,
     },
+    /// The microphone hears from here on.
+    Hearing,
     Level(f32),
     Live(String),
     Final(String),
@@ -154,6 +158,8 @@ struct Ear<'a> {
     ended: bool,
     /// Records from the microphone in the settings, not from the default one.
     chosen: bool,
+    /// Sound arrives, and not the exact silence of a microphone that is waking up.
+    hears: bool,
     all: Vec<f32>,
 }
 
@@ -166,6 +172,7 @@ impl<'a> Ear<'a> {
             stopped: None,
             ended: false,
             chosen: !microphone.is_empty(),
+            hears: false,
             all: vec![],
         })
     }
@@ -194,14 +201,21 @@ impl<'a> Ear<'a> {
                 return vec![];
             }
         };
-        if self.all.is_empty() {
-            log(format!("first sound after {} ms", self.began.elapsed().as_millis()));
-        }
         sound.extend(self.recorder.sound.try_iter().flatten());
         self.all.extend(&sound);
+        if !self.hears && awake(&sound, self.all.len()) {
+            self.hears = true;
+            log(format!("hears after {} ms", self.began.elapsed().as_millis()));
+            tell(Heard::Hearing);
+        }
         tell(Heard::Level(level(&sound)));
         sound
     }
+}
+
+/// Whether the microphone hears, by the `sound` that came last and the number of samples so far.
+fn awake(sound: &[f32], so_far: usize) -> bool {
+    sound.iter().any(|s| *s != 0.0) || so_far >= WAKES
 }
 
 /// Gives `sound` to a live model in steps of 100 ms, and leaves out the rest once `stop` is set: a slow model would
@@ -387,5 +401,14 @@ mod tests {
             feed(&[0.0; 10], &AtomicBool::new(false), |_| Err("broken")),
             Err("broken")
         );
+    }
+
+    #[test]
+    fn a_waking_microphone_does_not_hear_yet() {
+        let zeros = [0.0; 480];
+        assert!(!awake(&zeros, 480), "just opened");
+        assert!(!awake(&zeros, 9600), "0.6 s of nothing");
+        assert!(awake(&[0.0, 0.0001], 9602), "the hiss of an open microphone");
+        assert!(awake(&zeros, 16_000), "a whole second: muted, not waking");
     }
 }

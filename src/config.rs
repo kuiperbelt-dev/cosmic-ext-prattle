@@ -18,6 +18,8 @@ pub struct Config {
     pub use_gpu: bool,
     /// A tap of the shortcut listens until the next one, beside holding it.
     pub tap_latches: bool,
+    /// Tones when it starts and stops listening.
+    pub tones: bool,
 }
 
 impl Default for Config {
@@ -29,6 +31,7 @@ impl Default for Config {
             spoken_marks: true,
             use_gpu: true,
             tap_latches: true,
+            tones: true,
         }
     }
 }

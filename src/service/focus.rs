@@ -32,15 +32,16 @@ pub fn focused() -> Focused {
 }
 
 /// Whether the app shows text that is not final yet. libcosmic's text fields and COSMIC Terminal take such text and
-/// draw nothing; other toolkits draw it at the cursor.
+/// draw nothing; other toolkits draw it at the cursor. No app has the focus while a launcher or the panel has it.
 pub fn draws_live_text(app: &str) -> bool {
-    ![
-        "com.system76.",
-        "io.github.prestonbrown.cosmic",
-        "io.github.cosmic_utils.",
-    ]
-    .iter()
-    .any(|p| app.starts_with(p))
+    !app.is_empty()
+        && ![
+            "com.system76.",
+            "io.github.prestonbrown.cosmic",
+            "io.github.cosmic_utils.",
+        ]
+        .iter()
+        .any(|p| app.starts_with(p))
 }
 
 struct Window {
@@ -203,6 +204,6 @@ mod tests {
         assert!(!draws_live_text("io.github.prestonbrown.cosmic_ext_contacts"));
         assert!(draws_live_text("kitty"));
         assert!(draws_live_text("libreoffice-writer"));
-        assert!(draws_live_text(""));
+        assert!(!draws_live_text(""), "a launcher or the panel");
     }
 }

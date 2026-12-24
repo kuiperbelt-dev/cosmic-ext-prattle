@@ -63,6 +63,8 @@ words-none = No words yet.
 back = Back
 marks = Say punctuation aloud
 marks-hint = “Comma” and “period” become marks
+tones = Sounds
+tones-hint = Play a tone when it starts and stops listening
 gpu = Use the graphics card
 gpu-hint = Faster. Takes about 2 GB of its memory while you dictate.
 

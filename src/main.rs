@@ -14,6 +14,7 @@ mod keys;
 mod meter;
 mod mic;
 mod service;
+mod tones;
 mod window;
 
 use dictation_core::log;

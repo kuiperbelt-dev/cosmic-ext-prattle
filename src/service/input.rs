@@ -32,6 +32,7 @@ use super::{Outlet, typing};
 use crate::config::{Config, folders};
 use crate::ipc::{self, Event, Request, State, Trouble};
 use crate::keys::{self, Setup, Shortcut};
+use crate::tones::{self, Tone};
 
 const MAX_HOLD: Duration = Duration::from_secs(120);
 /// The user is told this long before that.
@@ -251,6 +252,8 @@ struct Dictation {
     shown: bool,
     /// The shortcut was tapped: this goes on until the next tap.
     latched: bool,
+    /// The microphone hears.
+    hears: bool,
     /// When something was last heard.
     spoke: Option<Instant>,
     warned: bool,
@@ -557,6 +560,7 @@ impl Service {
             inline,
             shown: false,
             latched: false,
+            hears: false,
             spoke: None,
             warned: false,
             started_in: focus::focused(),
@@ -594,6 +598,9 @@ impl Service {
         let here = d.here;
         let _ = self.worker.send(&Order::Cancel);
         log("canceled");
+        if d.hears && self.config.tones {
+            tones::play(Tone::Done);
+        }
         self.release()?;
         self.clear_live()?;
         self.now = None;
@@ -609,6 +616,9 @@ impl Service {
             return Ok(());
         };
         d.stopped = Some(Instant::now());
+        if std::mem::take(&mut d.hears) && self.config.tones {
+            tones::play(Tone::Done);
+        }
         d.meant_for = focus::focused();
         if d.latched {
             // The user may have gone elsewhere meanwhile.
@@ -652,6 +662,15 @@ impl Service {
             Heard::Gpu { name, testing } => {
                 (self.state.gpu, self.state.testing) = (name, testing);
                 self.out.state(self.state.clone());
+            }
+            Heard::Hearing => {
+                if let Some(d) = self.now.as_mut().filter(|d| d.stopped.is_none()) {
+                    d.hears = true;
+                    if self.config.tones {
+                        tones::play(Tone::Listening);
+                    }
+                    self.out.tell(Event::Hearing);
+                }
             }
             Heard::Level(l) => {
                 if let Some(d) = self.now.as_mut().filter(|_| l > LOUD) {

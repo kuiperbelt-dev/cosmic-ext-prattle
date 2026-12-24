@@ -39,6 +39,8 @@ protocol only to programs outside a sandbox).
   tapped. `needs_modifier` refuses the same lone keys as COSMIC Settings.
 - **After a tap**, 15 s without a voice or 60 s of quiet end it, and the bubble has a cancel button. The text goes to the
   window that has the focus at the second tap.
+- **Ready.** A sleeping microphone can send exact silence for half a second. `Hearing` marks the first real sound: the
+  start tone plays then, and the bubble stops saying "Starting…". A microphone silent for a whole second counts as ready.
 - **Bubble.** A layer surface at the bottom of the screen: a level meter, and the live text for apps that do not draw it
   (COSMIC's own apps, windows without text input).
 - **Words.** A word that sounds like a listed one is spelled as listed. Ordinary words change only when another listed

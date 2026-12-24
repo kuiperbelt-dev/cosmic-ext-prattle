@@ -113,6 +113,7 @@ fn try_it(w: &Window) -> Element<'_, Message> {
         (Trying::No, Some(Shortcut::Set { keys, lone: false })) => fl!("try-hint", key = keys.as_str()),
         (Trying::No, Some(Shortcut::Set { keys, lone: true })) => fl!("try-hint-tap", key = keys.as_str()),
         (Trying::No, _) => fl!("try-hint-no-key"),
+        (Trying::Listening, _) if !w.hears => fl!("status-starting"),
         _ => fl!("listening"),
     };
     let button = match w.trying {
@@ -180,6 +181,11 @@ fn options(w: &Window) -> Element<'_, Message> {
             settings::item::builder(fl!("marks"))
                 .description(fl!("marks-hint"))
                 .toggler(w.config.spoken_marks, Message::Marks),
+        )
+        .add(
+            settings::item::builder(fl!("tones"))
+                .description(fl!("tones-hint"))
+                .toggler(w.config.tones, Message::Tones),
         )
         .add(
             settings::item::builder(fl!("gpu"))

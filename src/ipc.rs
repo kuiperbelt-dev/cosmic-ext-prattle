@@ -40,6 +40,8 @@ pub enum Event {
     Listening {
         here: bool,
     },
+    /// The microphone hears. Some send nothing but silence for half a second after they are opened.
+    Hearing,
     /// The shortcut was tapped: it listens until the next tap of `key`.
     Latched {
         key: String,

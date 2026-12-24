@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.1 (not released yet)
+
+- A rising tone tells you when to start talking, and a falling one that it stopped listening. "Sounds" in the settings
+  turns them off.
+- Some microphones need half a second to wake up. The bubble says "Starting…" until yours hears you.
+- The bubble shows your words while you talk to a launcher, such as Sextant.
+
 ## 0.1.0 (2026-12-24)
 
 - Hold Super+D and talk, and the words appear at the cursor in any app. The text shows while you talk.

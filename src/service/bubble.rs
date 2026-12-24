@@ -70,6 +70,8 @@ struct Bubble {
     surface: Option<window::Id>,
     shows: Option<Shows>,
     levels: meter::Levels,
+    /// The microphone hears; until then talking is lost.
+    hears: bool,
     messages: u64,
 }
 
@@ -176,8 +178,10 @@ impl Bubble {
             Event::Listening { here: true } => return self.hide(),
             Event::Listening { here: false } => {
                 self.levels = meter::Levels::default();
+                self.hears = false;
                 self.messages += 1;
             }
+            Event::Hearing => self.hears = true,
             Event::Level(l) => self.levels.push(l),
             Event::Live(t) => {
                 if let Some(Shows::Listening { text: Some(text), .. }) = &mut self.shows {
@@ -237,6 +241,7 @@ impl Application for Bubble {
                 surface: None,
                 shows: None,
                 levels: Default::default(),
+                hears: false,
                 messages: 0,
             },
             Task::none(),
@@ -301,7 +306,9 @@ impl Application for Bubble {
             }) => {
                 row = row.push(meter::view(&self.levels, *thinking));
                 if let Some(live) = live {
-                    let line = if live.is_empty() {
+                    let line = if live.is_empty() && !self.hears {
+                        fl!("status-starting")
+                    } else if live.is_empty() {
                         fl!("listening")
                     } else {
                         tail(live, FITS)
@@ -313,7 +320,12 @@ impl Application for Bubble {
                     );
                 }
                 if let Some(hint) = latched {
-                    let hint = text::caption(hint.as_str());
+                    // With live text, that line says it already.
+                    let hint = if self.hears || live.is_some() {
+                        text::caption(hint.as_str())
+                    } else {
+                        text::caption(fl!("status-starting"))
+                    };
                     row = row
                         .push(if live.is_some() { hint } else { hint.width(Length::Fill) })
                         .push(
