@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.0 (not released yet)
+## 0.2.0 (2026-12-24)
 
 - One dictation can be half an hour long. After about 20 seconds, finished sentences go in while you talk on.
 - If you go to another window meanwhile, the text waits until you are back. If you stop there, the rest goes there.
