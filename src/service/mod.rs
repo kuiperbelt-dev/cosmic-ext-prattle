@@ -96,8 +96,15 @@ pub fn serve() -> Result<(), Box<dyn std::error::Error>> {
             std::thread::spawn(move || {
                 let Ok(answers) = client.try_clone() else { return };
                 let mut watches_focus = false;
+                let stranger = ipc::from_another_desktop(&client);
                 for r in ipc::receive::<Request>(client) {
                     let Ok(to) = answers.try_clone() else { break };
+                    if stranger && matches!(r, Request::Start | Request::Try | Request::Insert(_)) {
+                        log("refused a request from another desktop");
+                        let (inserted, sensitive) = (false, false);
+                        let _ = ipc::send(&to, &Event::Inserted { inserted, sensitive });
+                        continue;
+                    }
                     watches_focus |= matches!(r, Request::Focus(_));
                     inbox.put(In::Request(r, to));
                 }

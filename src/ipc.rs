@@ -6,7 +6,7 @@
 use serde::{Deserialize, Serialize};
 use std::io::{self, BufRead, BufReader, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -129,6 +129,33 @@ pub fn connect() -> io::Result<UnixStream> {
     UnixStream::connect(socket_path()?)
 }
 
+/// Whether the program at the other end belongs to another desktop than this one, such as one nested in a window. Both
+/// can share the runtime folder, and with it this socket. A program that names no desktop counts as from this one.
+pub fn from_another_desktop(client: &UnixStream) -> bool {
+    let of = |pid: &str| {
+        std::fs::read(format!("/proc/{pid}/environ"))
+            .ok()
+            .and_then(|e| display(&e))
+    };
+    let Ok(peer) = rustix::net::sockopt::socket_peercred(client) else {
+        return false;
+    };
+    matches!(
+        (of(&peer.pid.as_raw_nonzero().to_string()), of("self")),
+        (Some(theirs), Some(ours)) if theirs != ours
+    )
+}
+
+/// The Wayland socket that the environment of a process names.
+fn display(environ: &[u8]) -> Option<PathBuf> {
+    let value = |name: &str| {
+        let mut all = environ.split(|b| *b == 0).filter_map(|v| std::str::from_utf8(v).ok());
+        all.find_map(|v| v.strip_prefix(name)?.strip_prefix('='))
+            .filter(|v| !v.is_empty())
+    };
+    Some(Path::new(value("XDG_RUNTIME_DIR").unwrap_or_default()).join(value("WAYLAND_DISPLAY")?))
+}
+
 pub fn send(mut to: &UnixStream, what: &impl Serialize) -> io::Result<()> {
     let mut line = serde_json::to_vec(what)?;
     line.push(b'\n');
@@ -157,6 +184,22 @@ mod tests {
             receive::<Request>(b).collect::<Vec<_>>(),
             [Request::Start, Request::Insert("two\nlines".into())]
         );
+    }
+
+    #[test]
+    fn a_desktop_is_known_by_its_wayland_socket() {
+        let live = display(b"HOME=/h\0XDG_RUNTIME_DIR=/run/user/1000\0WAYLAND_DISPLAY=wayland-1\0");
+        assert_eq!(live, Some("/run/user/1000/wayland-1".into()));
+        assert_eq!(
+            display(b"WAYLAND_DISPLAY=/run/user/1000/wayland-1\0XDG_RUNTIME_DIR=/tmp/x\0"),
+            live
+        );
+        assert_ne!(
+            display(b"XDG_RUNTIME_DIR=/run/user/1000\0WAYLAND_DISPLAY=wayland-11\0"),
+            live
+        );
+        assert_eq!(display(b"XDG_RUNTIME_DIR=/run/user/1000\0WAYLAND_DISPLAY=\0"), None);
+        assert_eq!(display(b"OLD_WAYLAND_DISPLAY=wayland-1\0"), None);
     }
 
     #[test]
