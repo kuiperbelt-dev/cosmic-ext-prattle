@@ -4,6 +4,7 @@
 pub mod download;
 pub mod engine;
 pub mod pieces;
+mod race;
 pub mod spoken;
 pub mod words;
 

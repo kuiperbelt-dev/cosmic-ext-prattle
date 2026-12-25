@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.2 (not released yet)
+
+- On a busy computer a long dictation no longer keeps the processor working on text that the graphics card has already
+  written.
+
 ## 0.2.1 (2026-12-24)
 
 - Your words: a name is also recognized when it was written with one consonant too few, such as "Pradle" for "Prattle".

@@ -2,14 +2,14 @@
 //! memory is freed soon after a dictation and filled again when the next one starts. The CPU copy is loaded only when
 //! there is no such GPU, or when it fails or is late.
 use crate::download::{LAST, LIVE};
-use crate::log;
 use crate::pieces::Word;
+use crate::{log, race};
 use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering::SeqCst},
-        mpsc::{Receiver, RecvTimeoutError, channel},
+        mpsc::{Receiver, Sender, channel},
     },
     time::{Duration, Instant},
 };
@@ -573,14 +573,12 @@ impl Engine {
             }
         };
         let audio: Arc<[f32]> = audio.into();
-        let (tx, rx) = channel();
-        // None: the CPU, which may have to load first.
         let cpu = self.cpu.clone();
-        let run = |gpu: Option<Place>| {
-            let (cpu, a, tx, stop) = (cpu.clone(), audio.clone(), tx.clone(), CancelToken::new());
-            let token = stop.clone();
+        // None: the CPU, which may have to load first.
+        let run = |on_gpu: bool, tx: Sender<race::Ran<Said>>| -> race::Stop {
+            let (cpu, a, stop) = (cpu.clone(), audio.clone(), CancelToken::new());
+            let (gpu, token) = (on_gpu.then(|| place.clone()), stop.clone());
             std::thread::spawn(move || {
-                let on_gpu = gpu.is_some();
                 let r = gpu.map_or_else(|| cpu.get(), Ok).and_then(|p| {
                     let r = p.last.session().and_then(|mut s| {
                         s.set_cancel_token(&token);
@@ -596,49 +594,29 @@ impl Engine {
                 });
                 let _ = tx.send((on_gpu, r.map(said)));
             });
-            stop
+            Box::new(move || stop.cancel())
         };
-        let mut waiting_cpu = !place.gpu;
-        let first = run(place.gpu.then(|| place.clone()));
         let deadline = DEADLINE
             + PER_SECOND * (audio.len() / 16_000) as u32
             + if self.cpu.loaded() { Duration::ZERO } else { CPU_LOADS };
-        loop {
-            let got = if waiting_cpu {
-                rx.recv().map_err(|_| RecvTimeoutError::Disconnected)
-            } else {
-                rx.recv_timeout(deadline)
-            };
-            match got {
-                Ok((gpu, Ok(mut said))) => {
-                    said.place = if gpu { place.name } else { "CPU".into() };
-                    if !gpu && self.gpu.is_some() {
-                        first.cancel();
-                        self.late += 1;
-                        if self.late > 1 {
-                            self.drop_gpu("the CPU finished first twice in a row")
-                        }
-                    }
-                    if gpu {
-                        self.late = 0
-                    }
-                    return Ok(said);
-                }
-                Ok((true, Err(e))) if waiting_cpu => log(format!("GPU error: {e}")),
-                Ok((true, Err(e))) => {
-                    self.drop_gpu(&format!("GPU error: {e}"));
-                    run(None);
-                    waiting_cpu = true
-                }
-                Ok((false, Err(e))) => return Ok(Said::nothing(format!("CPU failed: {e}"))),
-                Err(_) if waiting_cpu => return Ok(Said::nothing("nothing answered".into())),
-                Err(_) => {
-                    log("GPU is late, starting the CPU too");
-                    run(None);
-                    waiting_cpu = true
-                }
+        let raced = race::first_answer(place.gpu, deadline, run);
+        if let Some(e) = raced.gpu_failed {
+            self.drop_gpu(&format!("GPU error: {e}"));
+        }
+        let mut said = match raced.answer {
+            Ok(said) => said,
+            Err(why) => return Ok(Said::nothing(why)),
+        };
+        if raced.by_gpu {
+            self.late = 0;
+        } else if self.gpu.is_some() {
+            self.late += 1;
+            if self.late > 1 {
+                self.drop_gpu("the CPU finished first twice in a row")
             }
         }
+        said.place = if raced.by_gpu { place.name } else { "CPU".into() };
+        Ok(said)
     }
 }
 
