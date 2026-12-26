@@ -10,13 +10,12 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::time::Duration;
 
-use cosmic::app::context_drawer::{self, ContextDrawer};
 use cosmic::app::{Core, Task};
 use cosmic::iced::platform_specific::shell::wayland::commands::keyboard_shortcuts_inhibit::inhibit_shortcuts;
 use cosmic::iced::platform_specific::shell::wayland::keymap::key_to_keysym;
 use cosmic::iced::widget::scrollable::{AbsoluteOffset, scroll_to};
 use cosmic::iced::{Alignment, Length, Size, Subscription, event, keyboard, window};
-use cosmic::widget::{self, about::About, text_editor};
+use cosmic::widget::{self, ContextDrawer, about::About, text_editor};
 use cosmic::{Application, ApplicationExt, Element};
 use dictation_core::download;
 
@@ -381,18 +380,17 @@ impl Application for Window {
     fn dbus_activation(&mut self, _: cosmic::dbus_activation::Message) -> Task<Message> {
         self.core.main_window_id().map_or_else(Task::none, window::gain_focus)
     }
-    fn context_drawer(&self) -> Option<ContextDrawer<'_, Message>> {
-        self.about_open.then(|| {
-            // `About` draws a comment of two lines at the left, so the drawer adds it itself.
-            let about = widget::about(&self.about, |url| Message::Open(url.to_owned()));
-            let comments = widget::text::body(fl!("about-comments"))
-                .width(Length::Fill)
-                .align_x(Alignment::Center);
-            context_drawer::context_drawer(
-                widget::column::with_children(vec![about, comments.into()]).spacing(cosmic::theme::spacing().space_m),
-                Message::ToggleAbout,
-            )
-        })
+    /// Asked for only while the drawer is on screen.
+    fn context_drawer(&self) -> ContextDrawer<'_, Message> {
+        // `About` draws a comment of two lines at the left, so the drawer adds it itself.
+        let about = widget::about(&self.about, |url| Message::Open(url.to_owned()));
+        let comments = widget::text::body(fl!("about-comments"))
+            .width(Length::Fill)
+            .align_x(Alignment::Center);
+        widget::context_drawer(
+            widget::column::with_children(vec![about, comments.into()]).spacing(cosmic::theme::spacing().space_m),
+            Message::ToggleAbout,
+        )
     }
     fn on_window_resize(&mut self, id: window::Id, width: f32, _: f32) {
         if self.core.main_window_id() == Some(id) {
