@@ -18,7 +18,7 @@ dictation-core = { path = "crates/dictation-core" }
 i18n-embed = { version = "0.16", features = ["fluent-system", "desktop-requester"] }
 i18n-embed-fl = "0.10"
 # Software renderer only: the GPU renderer keeps its drivers loaded in the service.
-libcosmic = { git = "https://github.com/pop-os/libcosmic.git", rev = "b713738bb8d950d951d95b7b4b56da9839bffd73", default-features = false, features = ["winit", "wayland", "tokio", "multi-window", "single-instance", "about"] }
+libcosmic = { git = "https://github.com/pop-os/libcosmic.git", default-features = false, features = ["winit", "wayland", "tokio", "multi-window", "single-instance", "about"] }
 rust-embed = "8"
 rustix = { version = "1", features = ["event", "fs", "net", "process"] }
 serde = { version = "1", features = ["derive"] }
