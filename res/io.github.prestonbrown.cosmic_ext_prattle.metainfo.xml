@@ -6,19 +6,27 @@
   <project_license>GPL-3.0-or-later</project_license>
 
   <name>Prattle</name>
-  <summary>Voice typing for the COSMIC™ desktop</summary>
+  <summary>Talk instead of typing, in any app</summary>
 
   <developer id="io.github.prestonbrown">
     <name>Preston Brown</name>
   </developer>
 
   <description>
-    <p>Hold Super+D and talk, and the words appear at the cursor, in any app. Or tap it, talk, and tap it again.</p>
     <p>
-      Speech is turned into text on this computer, on the graphics card or the processor. The speech
-      models are one download of 1.5 GB, asked for at the first start.
+      Talk instead of typing, in any app. The AI model runs on your own computer, so nothing you
+      say ever leaves it (GPU or CPU work!).
     </p>
-    <p>A list of your own names and terms sets how they are spelled.</p>
+    <p>
+      Hold Super+D and talk, and the words appear at the cursor. Or tap it, talk, and tap it
+      again.
+    </p>
+    <p>
+      The speech models are one download of 1.5 GB, asked for at the first start.
+    </p>
+    <p>
+      A list of your own names and terms sets how they are spelled.
+    </p>
   </description>
 
   <launchable type="desktop-id">io.github.prestonbrown.cosmic_ext_prattle.desktop</launchable>
@@ -48,6 +56,7 @@
   </supports>
 
   <provides>
+    <id>com.system76.CosmicApplication</id>
     <binary>cosmic-ext-prattle</binary>
   </provides>
 
