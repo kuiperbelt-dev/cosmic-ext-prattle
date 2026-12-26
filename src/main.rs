@@ -7,6 +7,11 @@
 //!   cosmic-ext-prattle quit      stop the service
 //!   cosmic-ext-prattle keys install | remove | status
 
+#![cfg_attr(not(test), warn(clippy::print_stderr, clippy::print_stdout))]
+
+#[macro_use]
+#[path = "../crates/dictation-core/src/say.rs"]
+mod say;
 mod config;
 mod fl;
 mod ipc;
@@ -73,16 +78,16 @@ fn main() {
             .map_err(Into::into),
         ["keys", rest @ ..] => std::process::exit(keys::run(rest)),
         ["--version" | "-V"] => {
-            println!("{BINARY} {}", env!("CARGO_PKG_VERSION"));
+            answer!("{BINARY} {}", env!("CARGO_PKG_VERSION"));
             Ok(())
         }
         ["--help" | "-h"] => {
-            println!("{USAGE}");
+            answer!("{USAGE}");
             Ok(())
         }
         [] => window::run().map_err(Into::into),
         _ => {
-            eprintln!("{USAGE}");
+            say!("{USAGE}");
             std::process::exit(2);
         }
     };

@@ -1,6 +1,10 @@
 //! Turning speech into text: the models and where they run, the download of the models, the user's own words and
 //! punctuation said aloud. No windows and no Wayland, so the tests run anywhere.
 
+#![cfg_attr(not(test), warn(clippy::print_stderr, clippy::print_stdout))]
+
+#[macro_use]
+mod say;
 pub mod download;
 pub mod engine;
 pub mod pieces;
@@ -14,7 +18,7 @@ pub fn log(what: impl AsRef<str>) {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default();
     let s = t.as_secs();
-    eprintln!(
+    say!(
         "{:02}:{:02}:{:02}.{:03}Z {}",
         s / 3600 % 24,
         s / 60 % 60,

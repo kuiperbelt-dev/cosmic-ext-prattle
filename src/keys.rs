@@ -392,7 +392,7 @@ pub fn run(args: &[&str]) -> i32 {
     let setup = match Setup::from_env() {
         Ok(s) => s,
         Err(e) => {
-            eprintln!("{BINARY}: {e}");
+            say!("{BINARY}: {e}");
             return 1;
         }
     };
@@ -406,19 +406,19 @@ pub fn run(args: &[&str]) -> i32 {
         Some("remove") if known(&[]) => remove(&setup).map(|l| (l, 0)),
         Some("status") if known(&[]) => status(&setup).map(|l| (l, 0)),
         _ => {
-            eprintln!("usage: {BINARY} keys install [--replace] | remove | status");
+            say!("usage: {BINARY} keys install [--replace] | remove | status");
             return 2;
         }
     };
     match result {
         Ok((lines, code)) => {
             for l in lines {
-                println!("{l}");
+                answer!("{l}");
             }
             code
         }
         Err(e) => {
-            eprintln!("{BINARY}: {e}");
+            say!("{BINARY}: {e}");
             1
         }
     }

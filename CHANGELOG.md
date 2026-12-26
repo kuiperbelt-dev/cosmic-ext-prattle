@@ -2,6 +2,7 @@
 
 ## 0.2.2 (not released yet)
 
+- Keeps running when its log cannot be written.
 - On a busy computer a long dictation no longer keeps the processor working on text that the graphics card has already
   written.
 
