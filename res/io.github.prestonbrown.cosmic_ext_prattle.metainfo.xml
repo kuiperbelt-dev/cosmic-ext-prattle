@@ -61,6 +61,11 @@
   </provides>
 
   <releases>
+    <release version="0.2.2" date="2026-12-26">
+      <description>
+        <p>The words on screen keep coming in a long dictation and on a busy computer.</p>
+      </description>
+    </release>
     <release version="0.2.1" date="2026-12-24">
       <description>
         <p>Names in your word list are recognized in more spellings.</p>

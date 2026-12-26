@@ -1,3 +1,10 @@
+cosmic-ext-prattle (0.2.2) unstable; urgency=medium
+
+  * The words on screen keep coming in a long dictation and on a busy computer.
+  * Keeps running when its log cannot be written.
+
+ -- Preston Brown <7024735+prestonbrown@users.noreply.github.com>  Sat, 26 Dec 2026 08:00:00 -0500
+
 cosmic-ext-prattle (0.2.1) unstable; urgency=medium
 
   * Listed names are recognized in more spellings.

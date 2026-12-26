@@ -1,14 +1,12 @@
 # Changelog
 
-## 0.2.2 (not released yet)
+## 0.2.2 (2026-12-26)
 
-- In a long dictation the live text goes on while finished sentences are being written.
-- If the graphics card is slow for a moment, live text goes back to it later in the same dictation.
-- On a busy computer with a graphics card, live text no longer stops for many seconds. It may leave a few words out
+- In a long dictation, the words on screen keep coming while finished sentences are written.
+- On a busy computer with a graphics card, the words on screen no longer stop for many seconds. A few may be left out
   to keep up. The final text has them all.
+- On a busy computer, a long dictation uses less of the processor.
 - Keeps running when its log cannot be written.
-- On a busy computer a long dictation no longer keeps the processor working on text that the graphics card has already
-  written.
 
 ## 0.2.1 (2026-12-24)
 
