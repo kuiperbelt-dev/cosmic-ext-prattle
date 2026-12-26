@@ -11,6 +11,7 @@ use super::{Message, Page, Trying, Window};
 use crate::keys::{KEY_LABEL, Shortcut, shown};
 use crate::{NAME, fl, meter};
 
+/// The sections' widest.
 const MAX_WIDTH: f32 = 800.0;
 const TRY_HEIGHT: f32 = 120.0;
 /// The scrolling page.
@@ -39,8 +40,8 @@ pub fn view(w: &Window) -> Element<'_, Message> {
     }
     let column = settings::view_column(page)
         .spacing(space.space_m)
-        .max_width(MAX_WIDTH)
-        .padding([0, space.space_m, space.space_m, space.space_m]);
+        .max_width(MAX_WIDTH + 2.0 * f32::from(space.space_s))
+        .padding([0, space.space_s, space.space_m, space.space_s]);
     // A drawer laid over the page rebuilds it at the top, so the scroll place is put back when it shows.
     let page =
         cosmic::iced::widget::sensor(widget::container(column).center_x(Length::Fill)).on_show(|_| Message::PageShown);

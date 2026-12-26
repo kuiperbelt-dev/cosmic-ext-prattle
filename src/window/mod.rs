@@ -15,7 +15,7 @@ use cosmic::app::{Core, Task};
 use cosmic::iced::platform_specific::shell::wayland::commands::keyboard_shortcuts_inhibit::inhibit_shortcuts;
 use cosmic::iced::platform_specific::shell::wayland::keymap::key_to_keysym;
 use cosmic::iced::widget::scrollable::{AbsoluteOffset, scroll_to};
-use cosmic::iced::{Size, Subscription, event, keyboard, window};
+use cosmic::iced::{Alignment, Length, Size, Subscription, event, keyboard, window};
 use cosmic::widget::{self, about::About, text_editor};
 use cosmic::{Application, ApplicationExt, Element};
 use dictation_core::download;
@@ -179,7 +179,6 @@ fn about() -> About {
         .icon(widget::icon::from_name(APP_ID))
         .version(env!("CARGO_PKG_VERSION"))
         .author("Preston Brown")
-        .comments(fl!("about-comments"))
         .license("GPL-3.0-or-later")
         .license_url("https://spdx.org/licenses/GPL-3.0-or-later.html")
         .links([
@@ -383,8 +382,17 @@ impl Application for Window {
         self.core.main_window_id().map_or_else(Task::none, window::gain_focus)
     }
     fn context_drawer(&self) -> Option<ContextDrawer<'_, Message>> {
-        self.about_open
-            .then(|| context_drawer::about(&self.about, |url| Message::Open(url.to_owned()), Message::ToggleAbout))
+        self.about_open.then(|| {
+            // `About` draws a comment of two lines at the left, so the drawer adds it itself.
+            let about = widget::about(&self.about, |url| Message::Open(url.to_owned()));
+            let comments = widget::text::body(fl!("about-comments"))
+                .width(Length::Fill)
+                .align_x(Alignment::Center);
+            context_drawer::context_drawer(
+                widget::column::with_children(vec![about, comments.into()]).spacing(cosmic::theme::spacing().space_m),
+                Message::ToggleAbout,
+            )
+        })
     }
     fn on_window_resize(&mut self, id: window::Id, width: f32, _: f32) {
         if self.core.main_window_id() == Some(id) {

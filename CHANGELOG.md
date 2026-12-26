@@ -5,6 +5,8 @@
 - In a wide window, About opens beside the settings.
 - "Your words" has a link back above its title.
 - About says "Source code".
+- A wide window shows the settings a little wider, and a narrow one has slimmer margins.
+- The line in About stays centered when it takes two lines.
 
 ## 0.2.2 (2026-12-26)
 
