@@ -2,6 +2,7 @@
 //! and libcosmic draws the bubble (`bubble`). The models live in a process of their own (`worker`, `hear`).
 
 mod bubble;
+mod cores;
 mod focus;
 mod hear;
 mod input;

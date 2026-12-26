@@ -8,6 +8,7 @@ use dictation_core::engine::{Engine, Place, Said, Written};
 use transcribe_cpp::{RunOptions, StreamOptions};
 
 use crate::mic::Recorder;
+use crate::service::cores;
 
 /// The live model at work on one stretch of sound.
 pub trait Live {
@@ -38,6 +39,10 @@ pub trait Models {
     type Written: Send + 'static;
     fn record(&mut self, microphone: &str, stop: Arc<AtomicBool>) -> io::Result<Recorder> {
         Recorder::start(microphone, stop)
+    }
+    /// Asked again and again: whether the processor has idle cores.
+    fn processor(&mut self) -> Box<dyn FnMut() -> bool> {
+        cores::spare()
     }
     /// A dictation begins.
     fn wake(&mut self);

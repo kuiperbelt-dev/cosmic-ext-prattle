@@ -24,6 +24,8 @@ const RECORDER_ENDS: Duration = Duration::from_millis(300);
 const TOO_SHORT: usize = RATE * 3 / 10;
 /// More sound than this waiting means the live text cannot keep up.
 const BEHIND: usize = RATE * 3 / 2;
+/// What a live model that leaves old sound out still has to hear.
+const NEWEST: usize = RATE / 2;
 /// The live model hears no more than this at a time, so a slow one keeps nobody waiting.
 const MOUTHFUL: usize = RATE / 10;
 /// New sound comes sooner than this.
@@ -270,6 +272,32 @@ fn polish(text: &str, more: bool, config: &Config, words: &mut Words) -> String 
     words.fix(text).0
 }
 
+/// What live text does about the sound it has not heard yet.
+#[derive(Debug, PartialEq)]
+enum Lag {
+    /// Hears it all.
+    Hear,
+    /// Goes to the other place.
+    Move,
+    /// Leaves the old sound out. The live text is a preview; the accurate model hears everything.
+    Skip,
+}
+
+/// Live text leaves the GPU when that fails, or when it is behind and the processor has idle cores: a busy processor is
+/// slower still, and hears the sound since the last piece again. `queued`: samples not heard. `settled`: the live model
+/// had caught up, or had long enough to. `gpu_came`: it runs on the processor for want of a GPU, and one is there now.
+fn lag(queued: usize, settled: bool, on_gpu: bool, gpu_came: impl FnOnce() -> bool, spare: bool) -> Lag {
+    if queued <= BEHIND || !settled {
+        Lag::Hear
+    } else if on_gpu {
+        if spare { Lag::Move } else { Lag::Skip }
+    } else if gpu_came() {
+        Lag::Move
+    } else {
+        Lag::Hear
+    }
+}
+
 /// Why the live model stopped hearing.
 enum After {
     /// The dictation is over, or cannot go on.
@@ -335,11 +363,14 @@ impl View {
             until: piece.end - piece.at,
         }
     }
-    /// The live model has heard `fed` samples and written `heard`.
-    fn text(&mut self, fed: usize, heard: &str) -> String {
+    /// The live model has got through `fed` samples and written `heard`.
+    fn reach(&mut self, fed: usize, heard: &str) {
         if self.skip.is_none() && fed >= self.until {
             self.skip = Some(count(heard));
         }
+    }
+    fn text(&mut self, fed: usize, heard: &str) -> String {
+        self.reach(fed, heard);
         match self.skip {
             Some(n) => since(&self.head, &self.written, heard, n),
             None => self.head.clone(),
@@ -366,6 +397,13 @@ impl<W: Send + 'static> Writing<W> {
             end: ear.all.len(),
             mark,
         })
+    }
+
+    /// The live model has got through `fed` samples and written `heard`.
+    fn reach(&mut self, fed: usize, heard: &str) {
+        if self.mark.is_none() && fed >= self.end {
+            self.mark = Some(count(heard));
+        }
     }
 
     /// Tells the sentences that are over and cuts their sound off. None when nothing was over yet.
@@ -452,6 +490,7 @@ fn listen<M: Models>(
         }
     };
     e.wake();
+    let mut processor = e.processor();
     let words = words.get_or_insert_with(Words::new);
     words.set(&config.words);
     let mut last = String::new();
@@ -487,7 +526,9 @@ fn listen<M: Models>(
             // an earlier place has heard.
             let mut fed = 0;
             let (mut view, mut heard) = (View::new(), String::new());
+            let mut left_out = 0;
             while !ear.over() {
+                let spare = processor();
                 let queued = ear.all.len() - fed;
                 ear.take(if queued > 0 { Duration::ZERO } else { SOON }, tell);
                 // The second pass has the say once the key is up, so the live model's backlog is dropped.
@@ -523,12 +564,22 @@ fn listen<M: Models>(
                 }
                 let queued = ear.all.len() - fed;
                 caught_up |= queued < RATE / 2;
-                if queued > BEHIND
-                    && (caught_up || turn.elapsed() > CATCH_UP)
-                    && (place.gpu() || !on_cpu && e.check_gpu())
-                {
-                    return After::Behind(format!("live text fell {:.1} s behind", queued as f32 / RATE as f32));
+                let settled = caught_up || turn.elapsed() > CATCH_UP;
+                match lag(queued, settled, place.gpu(), || !on_cpu && e.check_gpu(), spare) {
+                    Lag::Hear => {}
+                    Lag::Move => {
+                        return After::Behind(format!("live text fell {:.1} s behind", queued as f32 / RATE as f32));
+                    }
+                    Lag::Skip => {
+                        left_out += queued - NEWEST;
+                        fed = ear.all.len() - NEWEST;
+                        view.reach(fed, &heard);
+                        if let Some(w) = &mut writing {
+                            w.reach(fed, &heard);
+                        }
+                    }
                 }
+                let queued = ear.all.len() - fed;
                 if queued == 0 {
                     continue;
                 }
@@ -538,11 +589,8 @@ fn listen<M: Models>(
                 }
                 fed += next.len();
                 heard = tidy(&live.text());
-                if let Some(w) = &mut writing
-                    && w.mark.is_none()
-                    && fed >= w.end
-                {
-                    w.mark = Some(count(&heard));
+                if let Some(w) = &mut writing {
+                    w.reach(fed, &heard);
                 }
                 let text = view.text(fed, &heard);
                 // While it hears old sound again, the text on screen knows more.
@@ -550,6 +598,12 @@ fn listen<M: Models>(
                     last = text;
                     tell(Heard::Live(words.fix(&last).0));
                 }
+            }
+            if left_out > 0 {
+                log(format!(
+                    "live text left {:.1} s of sound out to keep up",
+                    left_out as f32 / RATE as f32
+                ));
             }
             After::Ended
         });

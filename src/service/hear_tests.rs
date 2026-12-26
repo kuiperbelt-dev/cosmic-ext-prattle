@@ -107,8 +107,12 @@ struct Fake {
     writes: Duration,
     /// The first live model on the GPU is this slow.
     slow_once: Duration,
+    /// Every live model on the GPU is at least this slow.
+    gpu_step: Duration,
     /// Without one the live model never moves, however far behind it is.
     has_gpu: bool,
+    /// The processor has idle cores.
+    spare: bool,
 }
 
 impl Models for Fake {
@@ -117,6 +121,10 @@ impl Models for Fake {
     fn record(&mut self, _: &str, _: Arc<AtomicBool>) -> io::Result<Recorder> {
         Recorder::fed(self.sound.take().unwrap())
     }
+    fn processor(&mut self) -> Box<dyn FnMut() -> bool> {
+        let spare = self.spare;
+        Box::new(move || spare)
+    }
     fn wake(&mut self) {}
     fn place(&mut self, on_cpu: bool) -> Option<Result<FakeVoice, String>> {
         self.seen.asked_cpu.lock().unwrap().push(on_cpu);
@@ -124,7 +132,7 @@ impl Models for Fake {
         let step = if on_cpu {
             Duration::ZERO
         } else {
-            std::mem::take(&mut self.slow_once)
+            std::mem::take(&mut self.slow_once).max(self.gpu_step)
         };
         Some(Ok(FakeVoice {
             gpu: self.has_gpu && !on_cpu,
@@ -176,6 +184,9 @@ impl Talk {
         Talk::on(true, writes, slow_once)
     }
     fn on(has_gpu: bool, writes: Duration, slow_once: Duration) -> Talk {
+        Talk::with(has_gpu, writes, slow_once, Duration::ZERO, true)
+    }
+    fn with(has_gpu: bool, writes: Duration, slow_once: Duration, gpu_step: Duration, spare: bool) -> Talk {
         let (mic, sound) = channel();
         let (tell, told) = channel();
         let (ended, done) = channel();
@@ -186,7 +197,9 @@ impl Talk {
             sound: Some(sound),
             writes,
             slow_once,
+            gpu_step,
             has_gpu,
+            spare,
         };
         let (s, u, w) = (stop.clone(), unwanted.clone(), seen.clone());
         std::thread::spawn(move || {
@@ -338,4 +351,38 @@ fn a_gpu_that_was_slow_once_is_tried_again_after_a_piece() {
     assert_eq!(places[..2], [true, false], "{places:?}");
     assert!(places[2..].contains(&true), "stayed on the CPU: {places:?}");
     assert_eq!(written(&told), all(50));
+}
+
+/// The last live text told.
+fn on_screen(told: &[Heard]) -> &str {
+    let live = told.iter().rev().find_map(|h| match h {
+        Heard::Live(t) => Some(t.as_str()),
+        _ => None,
+    });
+    live.unwrap_or_default()
+}
+
+#[test]
+fn a_slow_gpu_keeps_the_live_text_when_the_processor_is_busy() {
+    // A tenth of a second of sound takes the GPU three times as long as it takes to say.
+    let talk = Talk::with(true, Duration::ZERO, Duration::ZERO, Duration::from_millis(30), false);
+    talk.say(0, 18, Duration::from_millis(10));
+    let (told, seen) = talk.stop();
+    assert_eq!(*seen.on_gpu.lock().unwrap(), [true], "moved off the GPU");
+    let newest = on_screen(&told).split_whitespace().next_back().map(number);
+    assert!(newest >= Some(14), "the screen stayed behind: {}", on_screen(&told));
+    assert_eq!(written(&told), all(18));
+}
+
+#[test]
+fn live_text_leaves_the_gpu_only_for_idle_cores() {
+    let far = RATE * 3 / 2 + 1;
+    let none = || false;
+    assert_eq!(lag(far, true, true, none, false), Lag::Skip);
+    assert_eq!(lag(far, true, true, none, true), Lag::Move);
+    assert_eq!(lag(far - 1, true, true, none, true), Lag::Hear, "not clearly behind");
+    assert_eq!(lag(far, false, true, none, false), Lag::Hear, "still catching up");
+    // On the processor: to a GPU that has come, and nowhere else.
+    assert_eq!(lag(far, true, false, || true, false), Lag::Move);
+    assert_eq!(lag(far, true, false, none, true), Lag::Hear);
 }
