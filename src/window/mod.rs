@@ -97,6 +97,7 @@ pub enum Message {
     },
     ToggleAbout,
     Scrolled(AbsoluteOffset),
+    PageShown,
     Open(String),
     CloseNote,
 }
@@ -166,7 +167,7 @@ pub struct Window {
     note: Option<String>,
     about: About,
     about_open: bool,
-    /// How far the page is scrolled. A drawer laid over it rebuilds it, which starts at the top again.
+    /// How far the page is scrolled.
     scrolled: AbsoluteOffset,
     /// Switched on while the service was still ending.
     start_again: bool,
@@ -529,9 +530,9 @@ impl Application for Window {
             Message::ToggleAbout => {
                 self.about_open = !self.about_open;
                 self.core.set_show_context(self.about_open);
-                return scroll_to(view::PAGE.clone(), self.scrolled.into());
             }
             Message::Scrolled(to) => self.scrolled = to,
+            Message::PageShown => return scroll_to(view::PAGE.clone(), self.scrolled.into()),
             Message::Open(url) => {
                 if let Err(e) = open("xdg-open", &url) {
                     self.note = Some(e.to_string());

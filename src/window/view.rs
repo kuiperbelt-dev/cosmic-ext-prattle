@@ -41,7 +41,10 @@ pub fn view(w: &Window) -> Element<'_, Message> {
         .spacing(space.space_m)
         .max_width(MAX_WIDTH)
         .padding([0, space.space_m, space.space_m, space.space_m]);
-    widget::scrollable(widget::container(column).center_x(Length::Fill))
+    // A drawer laid over the page rebuilds it at the top, so the scroll place is put back when it shows.
+    let page =
+        cosmic::iced::widget::sensor(widget::container(column).center_x(Length::Fill)).on_show(|_| Message::PageShown);
+    widget::scrollable(page)
         .id(PAGE.clone())
         .on_scroll(|v| Message::Scrolled(v.absolute_offset()))
         .into()
