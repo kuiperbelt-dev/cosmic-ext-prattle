@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.3 (not released yet)
+
+- In a wide window, About opens beside the settings.
+- "Your words" has a link back above its title.
+- About says "Source code".
+
 ## 0.2.2 (2026-12-26)
 
 - In a long dictation, the words on screen keep coming while finished sentences are written.

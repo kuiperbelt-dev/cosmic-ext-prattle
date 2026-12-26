@@ -1,5 +1,7 @@
 //! What the window shows. Rows and sections are libcosmic's settings widgets, as in COSMIC Settings.
 
+use std::sync::LazyLock;
+
 use cosmic::iced::{Alignment, Length};
 use cosmic::widget::{self, settings, text};
 use cosmic::{Element, theme};
@@ -9,8 +11,10 @@ use super::{Message, Page, Trying, Window};
 use crate::keys::{KEY_LABEL, Shortcut, shown};
 use crate::{NAME, fl, meter};
 
-const MAX_WIDTH: f32 = 720.0;
+const MAX_WIDTH: f32 = 800.0;
 const TRY_HEIGHT: f32 = 120.0;
+/// The scrolling page.
+pub static PAGE: LazyLock<widget::Id> = LazyLock::new(widget::Id::unique);
 
 pub fn view(w: &Window) -> Element<'_, Message> {
     let space = theme::spacing();
@@ -37,7 +41,10 @@ pub fn view(w: &Window) -> Element<'_, Message> {
         .spacing(space.space_m)
         .max_width(MAX_WIDTH)
         .padding([0, space.space_m, space.space_m, space.space_m]);
-    widget::scrollable(widget::container(column).center_x(Length::Fill)).into()
+    widget::scrollable(widget::container(column).center_x(Length::Fill))
+        .id(PAGE.clone())
+        .on_scroll(|v| Message::Scrolled(v.absolute_offset()))
+        .into()
 }
 
 fn gigabytes(bytes: u64) -> String {
@@ -267,10 +274,17 @@ fn shortcut(w: &Window) -> Element<'_, Message> {
 
 fn words(w: &Window) -> Element<'_, Message> {
     let space = theme::spacing();
-    let head = widget::Row::new()
-        .spacing(space.space_s)
-        .align_y(Alignment::Center)
-        .push(widget::button::standard(fl!("back")).on_press(Message::Page(Page::Main)))
+    // COSMIC Settings' head of a page inside a page: the way back, then the title.
+    let back = widget::button::icon(widget::icon::from_name("go-previous-symbolic"))
+        .extra_small()
+        .padding(0)
+        .label(NAME)
+        .spacing(4)
+        .class(theme::Button::Link)
+        .on_press(Message::Page(Page::Main));
+    let head = widget::Column::new()
+        .spacing(6)
+        .push(back)
         .push(text::title3(fl!("words")));
     let add = widget::Row::new()
         .spacing(space.space_s)

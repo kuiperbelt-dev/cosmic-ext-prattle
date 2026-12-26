@@ -14,6 +14,7 @@ use cosmic::app::context_drawer::{self, ContextDrawer};
 use cosmic::app::{Core, Task};
 use cosmic::iced::platform_specific::shell::wayland::commands::keyboard_shortcuts_inhibit::inhibit_shortcuts;
 use cosmic::iced::platform_specific::shell::wayland::keymap::key_to_keysym;
+use cosmic::iced::widget::scrollable::{AbsoluteOffset, scroll_to};
 use cosmic::iced::{Size, Subscription, event, keyboard, window};
 use cosmic::widget::{self, about::About, text_editor};
 use cosmic::{Application, ApplicationExt, Element};
@@ -27,6 +28,8 @@ use crate::{APP_ID, NAME, fl, meter};
 use setup::Download;
 
 const REPOSITORY: &str = env!("CARGO_PKG_REPOSITORY");
+/// A window this wide has room for the settings and the drawer side by side.
+const SHARES_WITH_DRAWER: f32 = 880.0;
 /// How often the window looks for a service that is not there.
 const LOOK: Duration = Duration::from_millis(500);
 /// How often the shortcut and the microphones are read again, for changes made in COSMIC Settings.
@@ -93,6 +96,7 @@ pub enum Message {
         microphones: Vec<Microphone>,
     },
     ToggleAbout,
+    Scrolled(AbsoluteOffset),
     Open(String),
     CloseNote,
 }
@@ -162,6 +166,8 @@ pub struct Window {
     note: Option<String>,
     about: About,
     about_open: bool,
+    /// How far the page is scrolled. A drawer laid over it rebuilds it, which starts at the top again.
+    scrolled: AbsoluteOffset,
     /// Switched on while the service was still ending.
     start_again: bool,
 }
@@ -176,7 +182,7 @@ fn about() -> About {
         .license("GPL-3.0-or-later")
         .license_url("https://spdx.org/licenses/GPL-3.0-or-later.html")
         .links([
-            (fl!("about-repository"), REPOSITORY.to_owned()),
+            (fl!("about-source"), REPOSITORY.to_owned()),
             (fl!("about-support"), format!("{REPOSITORY}/issues")),
             (
                 format!("{}: Nemotron 3.5 ASR", fl!("about-models")),
@@ -187,6 +193,11 @@ fn about() -> About {
                 "https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3".to_owned(),
             ),
         ])
+}
+
+/// Whether the drawer goes beside the settings, at a window width and the toolkit's zoom.
+fn drawer_beside(width: f32, scale: f32) -> bool {
+    width / scale >= SHARES_WITH_DRAWER
 }
 
 /// Sends one request on a connection of its own. The service may be off, which is no error here.
@@ -353,6 +364,7 @@ impl Application for Window {
             note: None,
             about: about(),
             about_open: false,
+            scrolled: AbsoluteOffset::default(),
             start_again: false,
         };
         // A second `serve` ends by itself when one is running.
@@ -372,6 +384,13 @@ impl Application for Window {
     fn context_drawer(&self) -> Option<ContextDrawer<'_, Message>> {
         self.about_open
             .then(|| context_drawer::about(&self.about, |url| Message::Open(url.to_owned()), Message::ToggleAbout))
+    }
+    fn on_window_resize(&mut self, id: window::Id, width: f32, _: f32) {
+        if self.core.main_window_id() == Some(id) {
+            self.core.window.context_is_overlay = !drawer_beside(width, self.core.scale_factor());
+            // Brings the toolkit's own narrow-window flag up to date.
+            self.core.set_show_context(self.about_open);
+        }
     }
     fn on_escape(&mut self) -> Task<Message> {
         if self.recording.is_some() {
@@ -510,7 +529,9 @@ impl Application for Window {
             Message::ToggleAbout => {
                 self.about_open = !self.about_open;
                 self.core.set_show_context(self.about_open);
+                return scroll_to(view::PAGE.clone(), self.scrolled.into());
             }
+            Message::Scrolled(to) => self.scrolled = to,
             Message::Open(url) => {
                 if let Err(e) = open("xdg-open", &url) {
                     self.note = Some(e.to_string());
@@ -610,6 +631,15 @@ fn service_events() -> Subscription<Message> {
 mod tests {
     use super::*;
     use keyboard::Modifiers;
+
+    #[test]
+    fn the_drawer_is_beside_the_settings_only_where_both_fit() {
+        assert!(drawer_beside(880.0, 1.0));
+        assert!(!drawer_beside(879.0, 1.0));
+        assert!(!drawer_beside(460.0, 1.0));
+        // 1100 px zoomed by 1.5 has room for 733.
+        assert!(!drawer_beside(1100.0, 1.5));
+    }
 
     #[test]
     fn pressed_keys_are_spelled_as_cosmic_does() {
