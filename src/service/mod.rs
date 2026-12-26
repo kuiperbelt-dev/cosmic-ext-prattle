@@ -5,6 +5,7 @@ mod bubble;
 mod focus;
 mod hear;
 mod input;
+mod models;
 mod typing;
 mod worker;
 

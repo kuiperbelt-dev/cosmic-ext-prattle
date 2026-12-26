@@ -2,6 +2,8 @@
 
 ## 0.2.2 (not released yet)
 
+- In a long dictation the live text goes on while finished sentences are being written.
+- If the graphics card is slow for a moment, live text goes back to it later in the same dictation.
 - Keeps running when its log cannot be written.
 - On a busy computer a long dictation no longer keeps the processor working on text that the graphics card has already
   written.

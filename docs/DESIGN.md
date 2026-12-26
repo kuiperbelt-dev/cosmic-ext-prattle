@@ -20,8 +20,9 @@ protocol only to programs outside a sandbox).
 - **Two models.** Nemotron 3.5 ASR Streaming writes the live text. Parakeet TDT v3 goes over the recording
   afterwards, and its text is the one that stays. Both run through transcribe.cpp (Vulkan or CPU).
 - **Pieces.** From 20 s on, a pause makes the accurate model write what there is, with the time of each word. Everything
-  up to the last sentence that is followed by more words goes in, and the live model starts afresh with the rest
-  (`pieces.rs`). The last sentence waits, because the model ends its text with a period wherever the sound stops. A
+  up to the last sentence that is followed by more words goes in, and the live text drops what is written
+  (`pieces.rs`). A piece is written on a thread of its own, and the live model runs on meanwhile and afterwards: each
+  model has its own buffers, and the two never run on one model. The last sentence waits, because the model ends its text with a period wherever the sound stops. A
   piece goes only into the window where the dictation began. It waits while another one has the focus, while a password
   field does, and while the shortcut is held in an app that needs typed keys.
 - **Two processes.** The service (`serve`) stays: input method, bubble, socket. The models live in a second process
@@ -30,8 +31,7 @@ protocol only to programs outside a sandbox).
   the models load, so nothing said meanwhile is lost; the live text appears about a second later than usual.
 - **Engine.** A GPU must need less than 70% of the CPU's time in a short test; the
   result is remembered per driver, kernel and model. Its memory is freed 10 s after a dictation and filled again when
-  the next one starts. The CPU copy is loaded only when there is no such GPU, or when it fails or is late: then it
-  loses its turn, not the sentence.
+  the next one starts. x
 - **Input method.** The service stays connected, because Chromium apps ask for one only when they get the focus. The
   live text is the preedit string. The final text is one commit. Windows without text input get key presses.
 - **One slot.** COSMIC allows one input method per seat. While Prattle holds it, Characters and others send their

@@ -9,14 +9,14 @@ use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
 
-use dictation_core::engine::{self, Engine};
+use dictation_core::engine::{self, Engine, Said};
 use dictation_core::{log, pieces, spoken, words::Words};
 use serde::{Deserialize, Serialize};
-use transcribe_cpp::{RunOptions, StreamOptions};
 
 use crate::config::{Config, folders};
 use crate::ipc::{self, Trouble};
 use crate::mic::{RATE, Recorder, level};
+use crate::service::models::{Models, Voice};
 
 /// The recorder ends by itself when the key goes up. One that hangs is waited for no longer than this.
 const RECORDER_ENDS: Duration = Duration::from_millis(300);
@@ -183,9 +183,9 @@ struct Ear<'a> {
 }
 
 impl<'a> Ear<'a> {
-    fn open(microphone: &str, stop: &'a Arc<AtomicBool>) -> io::Result<Ear<'a>> {
+    fn open(e: &mut impl Models, microphone: &str, stop: &'a Arc<AtomicBool>) -> io::Result<Ear<'a>> {
         Ok(Ear {
-            recorder: Recorder::start(microphone, stop.clone())?,
+            recorder: e.record(microphone, stop.clone())?,
             stop,
             began: Instant::now(),
             stopped: None,
@@ -270,48 +270,181 @@ fn polish(text: &str, more: bool, config: &Config, words: &mut Words) -> String 
     words.fix(text).0
 }
 
-/// Writes the sentences that are over with the accurate model and tells them. Returns what was said since, or none
-/// when nothing was over yet.
-fn piece(
-    e: &mut Engine,
-    ear: &mut Ear,
-    words: &mut Words,
-    config: &Config,
-    tell: &impl Fn(Heard),
-) -> Result<Option<String>, String> {
-    let t = Instant::now();
-    let said = e.second_pass(&ear.all)?;
-    let long = ear.all.len();
-    if !said.failed && said.words.is_empty() && ear.quiet > KEPT {
-        ear.cut_off(long - KEPT);
-        return Ok(Some(String::new()));
-    }
-    let Some(cut) = pieces::cut(&said.words, &ear.all, ear.quiet) else {
-        ear.look_at = long + pieces::wait(t.elapsed());
-        return Ok(None);
-    };
-    log(format!(
-        "{:.1} of {:.1} s of sound are whole sentences, written in {} ms on {}",
-        cut.at as f32 / RATE as f32,
-        long as f32 / RATE as f32,
-        t.elapsed().as_millis(),
-        said.place
-    ));
-    let text = polish(&cut.text, ear.cut, config, words);
-    ear.cut_off(cut.at);
-    tell(Heard::Piece(text));
-    Ok(Some(cut.rest))
+/// Why the live model stopped hearing.
+enum After {
+    /// The dictation is over, or cannot go on.
+    Ended,
+    /// The GPU gets another try, with a live model that starts afresh.
+    Afresh,
+    Behind(String),
+    Failed(String),
 }
 
-fn listen(
-    e: &mut Engine,
+/// A look for whole sentences, on a thread of its own so that the live text goes on meanwhile.
+struct Writing<W> {
+    /// What the model wrote, and the sound it was given.
+    done: Receiver<(W, Vec<f32>)>,
+    stop: Box<dyn Fn()>,
+    began: Instant,
+    /// How long that sound had been quiet.
+    quiet: usize,
+    /// How much sound it was given,
+    end: usize,
+    /// and how many words the live model had written when it got that far.
+    mark: Option<usize>,
+}
+
+/// What a piece leaves behind.
+struct Landed {
+    /// What was said since, as the accurate model heard it,
+    rest: String,
+    /// and all that it heard.
+    written: String,
+    /// Where the sound was cut, and how much of it the model had.
+    at: usize,
+    end: usize,
+    mark: Option<usize>,
+}
+
+/// The live text on screen: the accurate model's text of what it heard after the last piece, then what the live model
+/// has written since it got as far as that. The live model runs on across pieces: starting it again would have it hear
+/// the rest a second time, which takes long on a busy computer.
+struct View {
+    head: String,
+    written: String,
+    /// The live model's words that are done with. None while it has not got as far as the piece.
+    skip: Option<usize>,
+    /// How much of the sound it has to hear to get there.
+    until: usize,
+}
+
+impl View {
+    fn new() -> View {
+        View {
+            head: String::new(),
+            written: String::new(),
+            skip: Some(0),
+            until: 0,
+        }
+    }
+    fn after(piece: Landed) -> View {
+        View {
+            head: piece.rest,
+            written: piece.written,
+            skip: piece.mark,
+            until: piece.end - piece.at,
+        }
+    }
+    /// The live model has heard `fed` samples and written `heard`.
+    fn text(&mut self, fed: usize, heard: &str) -> String {
+        if self.skip.is_none() && fed >= self.until {
+            self.skip = Some(count(heard));
+        }
+        match self.skip {
+            Some(n) => since(&self.head, &self.written, heard, n),
+            None => self.head.clone(),
+        }
+    }
+}
+
+fn count(text: &str) -> usize {
+    text.split_whitespace().count()
+}
+
+impl<W: Send + 'static> Writing<W> {
+    /// `mark`: the words of a live model that has heard all the sound so far.
+    fn begin<M: Models<Written = W>>(e: &mut M, ear: &Ear, mark: Option<usize>) -> Result<Writing<W>, String> {
+        let job = e.job()?;
+        let (tx, done) = channel();
+        let (run, sound) = (job.run, ear.all.clone());
+        std::thread::spawn(move || tx.send((run(&sound), sound)));
+        Ok(Writing {
+            done,
+            stop: job.stop,
+            began: Instant::now(),
+            quiet: ear.quiet,
+            end: ear.all.len(),
+            mark,
+        })
+    }
+
+    /// Tells the sentences that are over and cuts their sound off. None when nothing was over yet.
+    fn end<M: Models<Written = W>>(
+        self,
+        (written, sound): (W, Vec<f32>),
+        e: &mut M,
+        ear: &mut Ear,
+        words: &mut Words,
+        config: &Config,
+        tell: &impl Fn(Heard),
+    ) -> Option<Landed> {
+        let said = e.settle(written);
+        let long = sound.len();
+        let landed = |rest, written, at| Landed {
+            rest,
+            written,
+            at,
+            end: long,
+            mark: self.mark,
+        };
+        if !said.failed && said.words.is_empty() && self.quiet > KEPT {
+            ear.cut_off(long - KEPT);
+            return Some(landed(String::new(), String::new(), long - KEPT));
+        }
+        let Some(cut) = pieces::cut(&said.words, &sound, self.quiet) else {
+            ear.look_at = long + pieces::wait(self.began.elapsed());
+            return None;
+        };
+        log(format!(
+            "{:.1} of {:.1} s of sound are whole sentences, written in {} ms on {}",
+            cut.at as f32 / RATE as f32,
+            long as f32 / RATE as f32,
+            self.began.elapsed().as_millis(),
+            said.place
+        ));
+        let text = polish(&cut.text, ear.cut, config, words);
+        ear.cut_off(cut.at);
+        tell(Heard::Piece(text));
+        Some(landed(cut.rest, said.text, cut.at))
+    }
+}
+
+/// The live text once a piece is in: `rest`, which the accurate model heard after it, and what the live text has added
+/// to its first `before` words since the piece was begun. The live model runs a little behind, so the first of those may
+/// repeat the end of `written`, all that the accurate model heard.
+fn since(rest: &str, written: &str, live: &str, before: usize) -> String {
+    let plain = |w: &str| -> String {
+        w.chars()
+            .filter(|c| c.is_alphanumeric())
+            .flat_map(char::to_lowercase)
+            .collect()
+    };
+    let written: Vec<String> = written.split_whitespace().map(plain).collect();
+    let new: Vec<&str> = live.split_whitespace().skip(before).collect();
+    let twice = (1..=new.len().min(written.len())).rev().find(|n| {
+        written[written.len() - n..]
+            .iter()
+            .eq(new[..*n].iter().map(|w| plain(w)).collect::<Vec<_>>().iter())
+    });
+    let new = &new[twice.unwrap_or(0)..];
+    tidy(&format!("{rest} {}", new.join(" ")))
+}
+
+/// The accurate model's text of `sound`.
+fn write(e: &mut impl Models, sound: &[f32]) -> Result<Said, String> {
+    let written = (e.job()?.run)(sound);
+    Ok(e.settle(written))
+}
+
+fn listen<M: Models>(
+    e: &mut M,
     words: &mut Option<Words>,
     config: &Config,
     stop: &Arc<AtomicBool>,
     unwanted: &AtomicBool,
     tell: &impl Fn(Heard),
 ) {
-    let mut ear = match Ear::open(&config.microphone, stop) {
+    let mut ear = match Ear::open(e, &config.microphone, stop) {
         Ok(r) => r,
         Err(err) => {
             log(format!("the recorder did not start: {err}"));
@@ -321,12 +454,15 @@ fn listen(
     e.wake();
     let words = words.get_or_insert_with(Words::new);
     words.set(&config.words);
-    e.take_turn();
     let mut last = String::new();
     let mut on_cpu = false;
+    // The GPU was slow, not broken: it gets the live text again after a piece. Each time it is slow again, it waits
+    // for twice as many pieces.
+    let (mut slowed, mut patience, mut wait) = (false, 0, 0);
+    let mut writing: Option<Writing<M::Written>> = None;
     // Runs again from the start on the CPU when the GPU fails or falls behind, or on the GPU when that comes back
     // while the CPU struggles.
-    'place: while !ear.over() {
+    while !ear.over() {
         let place = match e.place(on_cpu) {
             Some(Ok(p)) => p,
             Some(Err(why)) => {
@@ -338,23 +474,19 @@ fn listen(
                 continue;
             }
         };
-        let (mut caught_up, mut turn, mut slow) = (ear.all.is_empty(), Instant::now(), false);
-        let trouble: String = 'run: {
-            let mut session = match place.live.session() {
-                Ok(s) => s,
-                Err(x) => break 'run x.to_string(),
-            };
-            let mut stream = match session.stream(&RunOptions::default(), &StreamOptions::default()) {
-                Ok(s) => s,
-                Err(x) => break 'run x.to_string(),
-            };
+        let (mut caught_up, turn) = (ear.all.is_empty(), Instant::now());
+        if let Some(w) = &mut writing {
+            w.mark = None;
+        }
+        let after = place.live(|live| {
             // Without a silent lead-in the model misses words that start right away.
-            if let Err(x) = stream.feed(&[0.0; RATE / 2]) {
-                break 'run x.to_string();
+            if let Err(x) = live.feed(&[0.0; RATE / 2]) {
+                return After::Failed(x);
             }
             // How much of `all` the live model has heard. It starts with what was said while the models loaded, or what
             // an earlier place has heard.
             let mut fed = 0;
+            let (mut view, mut heard) = (View::new(), String::new());
             while !ear.over() {
                 let queued = ear.all.len() - fed;
                 ear.take(if queued > 0 { Duration::ZERO } else { SOON }, tell);
@@ -362,18 +494,30 @@ fn listen(
                 if stop.load(SeqCst) {
                     continue;
                 }
-                // Comes before the live text, which starts afresh after a piece and so is never far behind.
-                if ear.due() {
-                    match piece(e, &mut ear, words, config, tell) {
-                        Ok(None) => (caught_up, turn) = (false, Instant::now()),
-                        Ok(Some(rest)) => {
-                            last = rest;
-                            tell(Heard::Live(words.fix(&last).0));
-                            continue 'place;
-                        }
+                if ear.due() && writing.is_none() {
+                    let mark = (fed >= ear.all.len()).then(|| count(&heard));
+                    match Writing::begin(e, &ear, mark) {
+                        Ok(w) => writing = Some(w),
                         Err(why) => {
                             log(why);
-                            return tell(Heard::Trouble(Trouble::ModelsFailed));
+                            tell(Heard::Trouble(Trouble::ModelsFailed));
+                            return After::Ended;
+                        }
+                    }
+                }
+                if let Some(done) = writing.as_ref().and_then(|w| w.done.try_recv().ok())
+                    && let Some(w) = writing.take()
+                    && let Some(piece) = w.end(done, e, &mut ear, words, config, tell)
+                {
+                    // Sound that was written before the live model came to it is left out.
+                    fed = fed.saturating_sub(piece.at);
+                    view = View::after(piece);
+                    last = view.text(fed, &heard);
+                    tell(Heard::Live(words.fix(&last).0));
+                    if slowed {
+                        wait -= 1;
+                        if wait == 0 {
+                            return After::Afresh;
                         }
                     }
                 }
@@ -381,36 +525,53 @@ fn listen(
                 caught_up |= queued < RATE / 2;
                 if queued > BEHIND
                     && (caught_up || turn.elapsed() > CATCH_UP)
-                    && (place.gpu || !on_cpu && e.check_gpu())
+                    && (place.gpu() || !on_cpu && e.check_gpu())
                 {
-                    slow = true;
-                    break 'run format!("live text fell {:.1} s behind", queued as f32 / RATE as f32);
+                    return After::Behind(format!("live text fell {:.1} s behind", queued as f32 / RATE as f32));
                 }
                 if queued == 0 {
                     continue;
                 }
                 let next = &ear.all[fed..][..queued.min(MOUTHFUL)];
-                if let Err(x) = stream.feed(next) {
-                    break 'run x.to_string();
+                if let Err(x) = live.feed(next) {
+                    return After::Failed(x);
                 }
                 fed += next.len();
-                let text = tidy(&stream.text().display());
+                heard = tidy(&live.text());
+                if let Some(w) = &mut writing
+                    && w.mark.is_none()
+                    && fed >= w.end
+                {
+                    w.mark = Some(count(&heard));
+                }
+                let text = view.text(fed, &heard);
                 // While it hears old sound again, the text on screen knows more.
                 if text != last && (caught_up || text.len() > last.len()) {
                     last = text;
                     tell(Heard::Live(words.fix(&last).0));
                 }
             }
-            break 'place;
+            After::Ended
+        });
+        let (trouble, slow) = match after {
+            Ok(After::Ended) => break,
+            Ok(After::Afresh) => {
+                (slowed, on_cpu) = (false, false);
+                continue;
+            }
+            Ok(After::Behind(why)) => (why, true),
+            Ok(After::Failed(why)) | Err(why) => (why, false),
         };
         if on_cpu {
             log(format!("live text failed: {trouble}"));
             break;
         }
-        if place.gpu {
+        if place.gpu() {
             on_cpu = true;
             // Slow live text says little about the second pass, which has its own deadline.
             if slow {
+                patience = (patience * 2).max(1);
+                (slowed, wait) = (true, patience);
                 log(format!("live text moves to the CPU: {trouble}"))
             } else {
                 e.drop_gpu(&trouble)
@@ -424,11 +585,36 @@ fn listen(
     // Without live text, the sound is still taken in until the key goes up.
     while !ear.over() {
         ear.take(SOON, tell);
-        if ear.due()
-            && let Err(why) = piece(e, &mut ear, words, config, tell)
+        if ear.due() && writing.is_none() {
+            match Writing::begin(e, &ear, None) {
+                Ok(w) => writing = Some(w),
+                Err(why) => {
+                    log(why);
+                    return tell(Heard::Trouble(Trouble::ModelsFailed));
+                }
+            }
+        }
+        if let Some(done) = writing.as_ref().and_then(|w| w.done.try_recv().ok())
+            && let Some(w) = writing.take()
         {
-            log(why);
-            return tell(Heard::Trouble(Trouble::ModelsFailed));
+            w.end(done, e, &mut ear, words, config, tell);
+        }
+    }
+    // A piece still being written goes in before the rest. One that is not wanted is not waited for.
+    if let Some(w) = writing.take() {
+        loop {
+            if unwanted.load(SeqCst) {
+                (w.stop)();
+                break;
+            }
+            match w.done.recv_timeout(SOON) {
+                Ok(done) => {
+                    w.end(done, e, &mut ear, words, config, tell);
+                    break;
+                }
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => break,
+            }
         }
     }
     let Ear {
@@ -453,7 +639,7 @@ fn listen(
         return tell(Heard::Trouble(Trouble::Silent));
     }
     let t = Instant::now();
-    let said = match e.second_pass(&all) {
+    let said = match write(e, &all) {
         Ok(done) => done,
         Err(why) => {
             log(why);
@@ -471,15 +657,5 @@ fn listen(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_waking_microphone_does_not_hear_yet() {
-        let zeros = [0.0; 480];
-        assert!(!awake(&zeros, 480), "just opened");
-        assert!(!awake(&zeros, 9600), "0.6 s of nothing");
-        assert!(awake(&[0.0, 0.0001], 9602), "the hiss of an open microphone");
-        assert!(awake(&zeros, 16_000), "a whole second: muted, not waking");
-    }
-}
+#[path = "hear_tests.rs"]
+mod tests;

@@ -564,20 +564,94 @@ impl Engine {
         }
     }
 
-    /// The recording again with the accurate model. A GPU that is late gets company from the CPU; the first answer wins.
-    pub fn second_pass(&mut self, audio: &[f32]) -> std::result::Result<Said, String> {
+    /// The recording again with the accurate model. The run may go on another thread while the live model goes on: each model has its
+    /// own lock and its own buffers. `settle_pass` takes what it wrote. Waits for a model that is still loading.
+    pub fn pass(&mut self) -> std::result::Result<Pass, String> {
         let place = loop {
             match self.place(false) {
                 Some(p) => break p?,
                 None => std::thread::sleep(Duration::from_millis(5)),
             }
         };
+        Ok(Pass {
+            place,
+            cpu: self.cpu.clone(),
+            abort: Abort::default(),
+        })
+    }
+    /// What a pass wrote. A GPU that failed it, or was late twice in a row, is dropped.
+    pub fn settle_pass(&mut self, written: Written) -> Said {
+        let Written { raced, gpu_name } = written;
+        if let Some(e) = raced.gpu_failed {
+            self.drop_gpu(&format!("GPU error: {e}"));
+        }
+        let mut said = match raced.answer {
+            Ok(said) => said,
+            Err(why) => return Said::nothing(why),
+        };
+        if raced.by_gpu {
+            self.late = 0;
+        } else if self.gpu.is_some() {
+            self.late += 1;
+            if self.late > 1 {
+                self.drop_gpu("the CPU finished first twice in a row")
+            }
+        }
+        said.place = if raced.by_gpu { gpu_name } else { "CPU".into() };
+        said
+    }
+}
+
+/// Ends a pass whose text is no longer wanted.
+#[derive(Clone, Default)]
+pub struct Abort(Arc<Mutex<(bool, Vec<CancelToken>)>>);
+
+impl Abort {
+    pub fn now(&self) {
+        let mut a = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        a.0 = true;
+        a.1.iter().for_each(CancelToken::cancel);
+    }
+    /// The token of a new run, or none when nothing is to start any more.
+    fn token(&self) -> Option<CancelToken> {
+        let mut a = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if a.0 {
+            return None;
+        }
+        let token = CancelToken::new();
+        a.1.push(token.clone());
+        Some(token)
+    }
+}
+
+pub struct Pass {
+    place: Place,
+    cpu: Arc<Cpu>,
+    abort: Abort,
+}
+
+/// What a pass ended with.
+pub struct Written {
+    raced: race::Raced<Said>,
+    gpu_name: String,
+}
+
+impl Pass {
+    pub fn abort(&self) -> Abort {
+        self.abort.clone()
+    }
+    /// A GPU that is late gets company from the CPU; the first answer wins.
+    pub fn run(self, audio: &[f32]) -> Written {
+        let Pass { place, cpu, abort } = self;
         let audio: Arc<[f32]> = audio.into();
-        let cpu = self.cpu.clone();
         // None: the CPU, which may have to load first.
         let run = |on_gpu: bool, tx: Sender<race::Ran<Said>>| -> race::Stop {
-            let (cpu, a, stop) = (cpu.clone(), audio.clone(), CancelToken::new());
-            let (gpu, token) = (on_gpu.then(|| place.clone()), stop.clone());
+            let Some(token) = abort.token() else {
+                let _ = tx.send((on_gpu, Err("not wanted".into())));
+                return Box::new(|| ());
+            };
+            let (cpu, a, stop) = (cpu.clone(), audio.clone(), token.clone());
+            let gpu = on_gpu.then(|| place.clone());
             std::thread::spawn(move || {
                 let r = gpu.map_or_else(|| cpu.get(), Ok).and_then(|p| {
                     let r = p.last.session().and_then(|mut s| {
@@ -598,25 +672,11 @@ impl Engine {
         };
         let deadline = DEADLINE
             + PER_SECOND * (audio.len() / 16_000) as u32
-            + if self.cpu.loaded() { Duration::ZERO } else { CPU_LOADS };
-        let raced = race::first_answer(place.gpu, deadline, run);
-        if let Some(e) = raced.gpu_failed {
-            self.drop_gpu(&format!("GPU error: {e}"));
+            + if cpu.loaded() { Duration::ZERO } else { CPU_LOADS };
+        Written {
+            raced: race::first_answer(place.gpu, deadline, run),
+            gpu_name: place.name.clone(),
         }
-        let mut said = match raced.answer {
-            Ok(said) => said,
-            Err(why) => return Ok(Said::nothing(why)),
-        };
-        if raced.by_gpu {
-            self.late = 0;
-        } else if self.gpu.is_some() {
-            self.late += 1;
-            if self.late > 1 {
-                self.drop_gpu("the CPU finished first twice in a row")
-            }
-        }
-        said.place = if raced.by_gpu { place.name } else { "CPU".into() };
-        Ok(said)
     }
 }
 

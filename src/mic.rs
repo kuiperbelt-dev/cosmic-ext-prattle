@@ -73,6 +73,12 @@ impl Recorder {
         };
         Recorder::run(cmd, stop)
     }
+    /// A recorder that hears what a test sends.
+    #[cfg(test)]
+    pub fn fed(sound: Receiver<Vec<f32>>) -> io::Result<Recorder> {
+        let child = Arc::new(Mutex::new(Command::new("true").spawn()?));
+        Ok(Recorder { child, sound })
+    }
     fn run(mut cmd: Command, stop: Arc<AtomicBool>) -> io::Result<Recorder> {
         let mut child = cmd
             .stdin(Stdio::null())
