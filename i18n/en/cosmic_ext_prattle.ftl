@@ -81,4 +81,4 @@ menu-about = About { $name }…
 about-comments = Hold a key and talk, and the words appear at the cursor
 about-models = Speech models by NVIDIA
 about-source = Source code
-about-support = Support
+about-feedback = Send feedback

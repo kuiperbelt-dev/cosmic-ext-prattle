@@ -182,7 +182,10 @@ fn about() -> About {
         .license_url("https://spdx.org/licenses/GPL-3.0-or-later.html")
         .links([
             (fl!("about-source"), REPOSITORY.to_owned()),
-            (fl!("about-support"), format!("{REPOSITORY}/issues")),
+            (
+                fl!("about-feedback"),
+                concat!("https://kuiperbelt.dev/feedback/#prattle-", env!("CARGO_PKG_VERSION")).to_owned(),
+            ),
             (
                 format!("{}: Nemotron 3.5 ASR", fl!("about-models")),
                 "https://huggingface.co/nvidia/nemotron-3.5-asr-streaming-0.6b".to_owned(),

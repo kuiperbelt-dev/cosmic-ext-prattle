@@ -63,7 +63,7 @@
   <releases>
     <release version="0.2.3" date="2026-12-26">
       <description>
-        <p>In a wide window, About opens beside the settings.</p>
+        <p>In a wide window, About opens beside the settings. About has a link to send feedback.</p>
       </description>
     </release>
     <release version="0.2.2" date="2026-12-26">
