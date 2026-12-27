@@ -161,7 +161,10 @@ mod tests {
         let apps = dir.path().join("applications");
         std::fs::create_dir(&apps).unwrap();
         let write = |name: &str, text: &str| std::fs::write(apps.join(name), text).unwrap();
-        write("org.example.Term.desktop", "[Desktop Entry]\nCategories=System;TerminalEmulator;\n");
+        write(
+            "org.example.Term.desktop",
+            "[Desktop Entry]\nCategories=System;TerminalEmulator;\n",
+        );
         write(
             "snap_term.desktop",
             "[Desktop Entry]\nStartupWMClass=term2\nCategories=TerminalEmulator;\n",
