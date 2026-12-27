@@ -148,6 +148,27 @@ fn follow(first: &str, then: &str) -> String {
     first.to_string() + &spaced(first.chars().next_back(), then)
 }
 
+/// What becomes of the text at the end of a dictation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum End {
+    /// It goes to the window's box, or there is none.
+    Window,
+    /// It is kept, not put into any app.
+    Discarded,
+    /// It goes into the app, if there is a place for it.
+    App,
+}
+
+fn end(discard: bool, here: bool, text: &str) -> End {
+    if discard && !text.is_empty() {
+        End::Discarded
+    } else if here || discard || text.is_empty() {
+        End::Window
+    } else {
+        End::App
+    }
+}
+
 #[derive(Default)]
 struct Wayland {
     seat: Option<WlSeat>,
@@ -264,8 +285,10 @@ struct Dictation {
     meant_for: Focused,
     /// A text field was there at the start.
     into_field: bool,
-    /// A second tap ended it.
+    /// A second tap or the bubble's Stop ended it.
     tapped: bool,
+    /// The text is not wanted in the app. It is still made, and kept.
+    discard: bool,
     /// The app shows live text at the cursor.
     inline: bool,
     shown: bool,
@@ -528,8 +551,14 @@ impl Service {
         match r {
             Request::Start => self.start(false),
             Request::Try => self.start(true),
-            Request::Stop => self.stop(),
-            Request::Cancel => self.cancel(),
+            Request::Stop => {
+                // A latched dictation is ended where the user is now, as with the second tap.
+                if let Some(d) = &mut self.now {
+                    d.tapped |= d.latched;
+                }
+                self.stop()
+            }
+            Request::Cancel => self.discard(),
             Request::Watch => {
                 self.out.watch(from, &self.state);
                 Ok(())
@@ -623,6 +652,7 @@ impl Service {
             meant_for: Focused::default(),
             into_field: self.w.field.active,
             tapped: false,
+            discard: false,
             inline,
             shown: false,
             latched: false,
@@ -663,23 +693,17 @@ impl Service {
         self.out.tell(Event::Latched { key: keys });
         Ok(())
     }
-    fn cancel(&mut self) -> io::Result<()> {
-        let Some(d) = &self.now else { return Ok(()) };
-        let here = d.here;
-        let _ = self.worker.send(&Order::Cancel);
-        log("canceled");
-        if d.hears && self.config.tones {
-            tones::play(Tone::Done);
+    /// Ends a dictation whose text is not wanted. The text is still made and kept, so a slip of the hand loses nothing.
+    fn discard(&mut self) -> io::Result<()> {
+        if self.now.is_none() {
+            return Ok(());
         }
-        self.release()?;
         self.clear_live()?;
-        self.now = None;
-        self.out.tell(Event::Final {
-            text: String::new(),
-            ms: 0,
-            here,
-        });
-        Ok(())
+        if let Some(d) = &mut self.now {
+            (d.discard, d.inline, d.shown) = (true, false, false);
+        }
+        log("discarded");
+        self.stop()
     }
     fn stop(&mut self) -> io::Result<()> {
         let Some(d) = self.now.as_mut().filter(|d| d.stopped.is_none()) else {
@@ -881,15 +905,33 @@ impl Service {
         self.release()?;
         self.roundtrip()?;
         let Some(d) = &self.now else { return Ok(()) };
-        let (here, into_field) = (d.here, d.into_field);
+        let (here, into_field, discard) = (d.here, d.into_field, d.discard);
         let text = follow(&d.waiting, text);
         let same = focus::focused() == d.started_in;
         let ms = d.stopped.map_or(0, |t| t.elapsed().as_millis() as u32);
-        if here || text.is_empty() {
-            self.clear_live()?;
-            self.now = None;
-            self.out.tell(Event::Final { text, ms, here });
-            return Ok(());
+        match end(discard, here, &text) {
+            End::App => {}
+            End::Window => {
+                self.clear_live()?;
+                self.now = None;
+                // A discarded dictation of which nothing was made shows nothing.
+                let text = if discard { String::new() } else { text };
+                self.out.tell(Event::Final { text, ms, here });
+                return Ok(());
+            }
+            End::Discarded => {
+                self.clear_live()?;
+                self.now = None;
+                let nothing = String::new();
+                self.out.tell(Event::Final {
+                    text: nothing,
+                    ms,
+                    here,
+                });
+                self.out.tell(Event::Kept(text));
+                self.out.tell(Event::Trouble(Trouble::Discarded));
+                return Ok(());
+            }
         }
         // A window switch leaves a moment without a field.
         let until = Instant::now() + FIELD_BACK;
@@ -981,6 +1023,16 @@ mod tests {
     }
 
     #[test]
+    fn a_discarded_text_is_kept_and_goes_nowhere_else() {
+        assert_eq!(end(true, false, "See you Saturday."), End::Discarded);
+        assert_eq!(end(true, true, "See you Saturday."), End::Discarded);
+        assert_eq!(end(false, false, "See you Saturday."), End::App);
+        assert_eq!(end(false, true, "See you Saturday."), End::Window);
+        assert_eq!(end(false, false, ""), End::Window);
+        assert_eq!(end(true, false, ""), End::Window, "nothing to keep");
+    }
+
+    #[test]
     fn what_is_before_the_cursor() {
         let terminal = Field::default();
         let editor = Field {
@@ -1012,6 +1064,7 @@ mod tests {
             meant_for: Focused::default(),
             into_field: true,
             tapped: false,
+            discard: false,
             inline: false,
             shown: false,
             latched: true,

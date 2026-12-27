@@ -20,7 +20,7 @@ use cosmic::{Application, ApplicationExt, Element};
 use dictation_core::download;
 
 use crate::config::{Config, add_words, folders};
-use crate::ipc::{self, Event, Request, State};
+use crate::ipc::{self, Event, Request, State, Trouble};
 use crate::keys::{self, Setup, Shortcut};
 use crate::mic::{self, Microphone};
 use crate::{APP_ID, NAME, fl, meter};
@@ -99,6 +99,8 @@ pub enum Message {
     PageShown,
     Open(String),
     CloseNote,
+    /// Copies the kept text with this index.
+    Copy(usize),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -162,6 +164,9 @@ pub struct Window {
     recording: Option<Recording>,
     microphones: Vec<Microphone>,
     typed: String,
+    /// Texts that went nowhere, newest first, and the one copied last.
+    kept: Vec<String>,
+    copied: Option<usize>,
     download: Download,
     note: Option<String>,
     about: About,
@@ -317,7 +322,10 @@ impl Window {
             Event::Hearing => self.hears = true,
             Event::Level(l) if self.trying == Trying::Listening => self.levels.push(l),
             Event::Live(t) if self.trying == Trying::Listening => self.show_text(&t),
-            Event::Kept(t) if self.trying == Trying::No => self.show_text(&t),
+            Event::Kept(t) => {
+                ipc::keep(&mut self.kept, t);
+                self.copied = None;
+            }
             Event::Thinking if self.trying == Trying::Listening => self.trying = Trying::Thinking,
             Event::Final { text, here: true, .. } => {
                 self.trying = Trying::No;
@@ -325,7 +333,10 @@ impl Window {
             }
             Event::Trouble(t) => {
                 self.trying = Trying::No;
-                self.note = Some(crate::service::trouble(t));
+                // The kept text's section says these.
+                if !matches!(t, Trouble::NoField | Trouble::Discarded) {
+                    self.note = Some(crate::service::trouble(t));
+                }
             }
             _ => {}
         }
@@ -362,6 +373,8 @@ impl Application for Window {
             recording: None,
             microphones: vec![],
             typed: String::new(),
+            kept: vec![],
+            copied: None,
             download: Download::default(),
             note: None,
             about: about(),
@@ -548,6 +561,12 @@ impl Application for Window {
                 }
             }
             Message::CloseNote => self.note = None,
+            Message::Copy(i) => {
+                if let Some(text) = self.kept.get(i) {
+                    self.copied = Some(i);
+                    return cosmic::iced::clipboard::write(text.clone());
+                }
+            }
         }
         Task::none()
     }

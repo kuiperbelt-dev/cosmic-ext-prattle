@@ -32,8 +32,8 @@ const SLOW_CLIENT: Duration = Duration::from_millis(200);
 pub struct Outlet {
     bubble: UnboundedSender<bubble::Message>,
     watchers: Mutex<Vec<UnixStream>>,
-    /// The last text that could not be put anywhere, for a window opened later. Only ever in memory.
-    kept: Mutex<Option<String>>,
+    /// The last texts that were not put anywhere, newest first, for a window opened later. Only ever in memory.
+    kept: Mutex<Vec<String>>,
 }
 
 impl Outlet {
@@ -43,7 +43,7 @@ impl Outlet {
             .unwrap_or_else(|e| e.into_inner())
             .retain(|w| ipc::send(w, &e).is_ok());
         if let Event::Kept(text) = &e {
-            *self.kept.lock().unwrap_or_else(|e| e.into_inner()) = Some(text.clone());
+            ipc::keep(&mut self.kept.lock().unwrap_or_else(|e| e.into_inner()), text.clone());
         }
         let _ = self.bubble.send(bubble::Message::Event(e));
     }
@@ -57,7 +57,10 @@ impl Outlet {
         let _ = from.set_write_timeout(Some(SLOW_CLIENT));
         let kept = self.kept.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let ok = ipc::send(&from, &Event::State(state.clone())).is_ok()
-            && kept.is_none_or(|text| ipc::send(&from, &Event::Kept(text)).is_ok());
+            && kept
+                .into_iter()
+                .rev()
+                .all(|text| ipc::send(&from, &Event::Kept(text)).is_ok());
         if ok {
             self.watchers.lock().unwrap_or_else(|e| e.into_inner()).push(from);
         }

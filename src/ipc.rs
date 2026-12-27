@@ -93,8 +93,20 @@ pub enum Trouble {
     /// There is nowhere to put the text; it is kept for the window.
     NoField,
     ModelsFailed,
+    /// The user discarded the dictation; the text is kept.
+    Discarded,
     /// The process with the models ended or hung.
     Failed,
+}
+
+/// How many texts that went nowhere are held on to.
+const KEPT: usize = 3;
+
+/// Puts `text` at the head of the kept ones. One already there moves up.
+pub fn keep(texts: &mut Vec<String>, text: String) {
+    texts.retain(|t| *t != text);
+    texts.insert(0, text);
+    texts.truncate(KEPT);
 }
 
 /// Gives a test its own service.
@@ -200,6 +212,15 @@ mod tests {
         );
         assert_eq!(display(b"XDG_RUNTIME_DIR=/run/user/1000\0WAYLAND_DISPLAY=\0"), None);
         assert_eq!(display(b"OLD_WAYLAND_DISPLAY=wayland-1\0"), None);
+    }
+
+    #[test]
+    fn a_newer_kept_text_does_not_push_out_the_one_before() {
+        let mut kept = vec![];
+        for t in ["one", "two", "three", "two", "four"] {
+            keep(&mut kept, t.to_string());
+        }
+        assert_eq!(kept, ["four", "two", "three"]);
     }
 
     #[test]

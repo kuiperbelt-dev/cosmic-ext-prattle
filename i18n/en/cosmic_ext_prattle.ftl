@@ -21,6 +21,11 @@ repair = Repair
 repair-hint = Checks them and downloads damaged ones again
 setup-again = Continue
 cancel = Cancel
+discard = Discard
+
+kept-title = Kept text
+copy = Copy
+copied = Copied
 
 try-title = Try it
 try-talk = Talk
@@ -74,6 +79,7 @@ trouble-silent = The microphone is silent. Is it muted?
 trouble-password = Dictation is off in password fields
 trouble-no-field = No text field. The text is kept in Prattle.
 trouble-models = The speech models did not load
+trouble-discarded = Discarded. The text is kept in Prattle.
 trouble-failed = That didn't work. Try once more.
 trouble-save = The settings were not saved: { $why }
 

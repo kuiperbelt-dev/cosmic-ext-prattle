@@ -31,6 +31,9 @@ pub fn view(w: &Window) -> Element<'_, Message> {
         }
         Page::Main => {
             page.push(switch(w));
+            if !w.kept.is_empty() {
+                page.push(kept(w));
+            }
             if w.config.enabled {
                 page.push(try_it(w));
             }
@@ -115,6 +118,26 @@ fn switch(w: &Window) -> Element<'_, Message> {
                 .control(widget::button::standard(fl!("repair")).on_press(Message::Repair))
         }))
         .into()
+}
+
+/// Texts that were not put into any app. They stay until Prattle ends.
+fn kept(w: &Window) -> Element<'_, Message> {
+    let mut section = settings::section().title(fl!("kept-title"));
+    for (i, kept) in w.kept.iter().enumerate() {
+        let copy = if w.copied == Some(i) {
+            fl!("copied")
+        } else {
+            fl!("copy")
+        };
+        section = section.add(
+            widget::Row::new()
+                .spacing(theme::spacing().space_s)
+                .align_y(Alignment::Center)
+                .push(text::body(kept.as_str()).width(Length::Fill))
+                .push(widget::button::standard(copy).on_press(Message::Copy(i))),
+        );
+    }
+    section.into()
 }
 
 fn try_it(w: &Window) -> Element<'_, Message> {

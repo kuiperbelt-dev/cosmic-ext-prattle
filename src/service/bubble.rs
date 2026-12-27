@@ -1,6 +1,6 @@
 //! The bubble at the bottom of the screen while dictation listens: a level meter and, for apps that do not draw it
-//! themselves, the text so far. It takes no keys, and clicks only on its cancel button, which is there while the shortcut
-//! is latched.
+//! themselves, the text so far. It takes no keys, and clicks only on its Stop and Discard buttons, which are there while
+//! the shortcut is latched.
 
 use std::sync::Mutex;
 use std::time::Duration;
@@ -25,9 +25,9 @@ use crate::{APP_ID, fl, meter};
 const HEIGHT: u32 = 44;
 const NARROW: u32 = 96;
 const WIDE: u32 = 560;
-/// With the hint how to stop and the cancel button.
-const LATCHED: u32 = 380;
-const LATCHED_WIDE: u32 = 780;
+/// With the hint how to stop, and the two buttons.
+const LATCHED: u32 = 460;
+const LATCHED_WIDE: u32 = 860;
 const MARGIN: i32 = 56;
 /// About this many characters fit in the wide bubble. The end of a longer text is shown.
 const FITS: usize = 62;
@@ -41,7 +41,10 @@ pub enum Message {
     Event(Event),
     /// Whether the text of the dictation that just began belongs in the bubble.
     ShowText(bool),
-    Cancel,
+    /// Puts the text in.
+    Stop,
+    /// Keeps the text out of the app.
+    Discard,
     /// The message with this number has been up long enough.
     Expired(u64),
 }
@@ -98,6 +101,7 @@ pub fn trouble(t: Trouble) -> String {
         Trouble::PasswordField => fl!("trouble-password"),
         Trouble::NoField => fl!("trouble-no-field"),
         Trouble::ModelsFailed => fl!("trouble-models"),
+        Trouble::Discarded => fl!("trouble-discarded"),
     }
 }
 
@@ -277,8 +281,12 @@ impl Application for Bubble {
                     latched,
                 })
             }
-            Message::Cancel => {
-                let _ = ipc::connect().and_then(|s| ipc::send(&s, &Request::Cancel));
+            Message::Stop | Message::Discard => {
+                let request = match message {
+                    Message::Stop => Request::Stop,
+                    _ => Request::Cancel,
+                };
+                let _ = ipc::connect().and_then(|s| ipc::send(&s, &request));
                 Task::none()
             }
             Message::Expired(n) if n == self.messages => self.hide(),
@@ -295,8 +303,13 @@ impl Application for Bubble {
         match &self.shows {
             None => return widget::Space::new().into(),
             Some(Shows::Trouble(t)) => {
+                // A crossed-out microphone only when the microphone is the trouble.
+                let icon = match t {
+                    Trouble::NoMicrophone | Trouble::Silent => "microphone-sensitivity-muted-symbolic",
+                    _ => "dialog-information-symbolic",
+                };
                 row = row
-                    .push(widget::icon::from_name("microphone-sensitivity-muted-symbolic").size(16))
+                    .push(widget::icon::from_name(icon).size(16))
                     .push(text::body(trouble(*t)));
             }
             Some(Shows::Listening {
@@ -328,11 +341,10 @@ impl Application for Bubble {
                     };
                     row = row
                         .push(if live.is_some() { hint } else { hint.width(Length::Fill) })
-                        .push(
-                            widget::button::icon(widget::icon::from_name("window-close-symbolic").size(16))
-                                .tooltip(fl!("cancel"))
-                                .on_press(Message::Cancel),
-                        );
+                        .push_maybe(
+                            (!thinking).then(|| widget::button::standard(fl!("try-stop")).on_press(Message::Stop)),
+                        )
+                        .push(widget::button::text(fl!("discard")).on_press(Message::Discard));
                 }
             }
         }
