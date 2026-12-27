@@ -19,7 +19,7 @@ use cosmic::widget::{self, ContextDrawer, about::About, text_editor};
 use cosmic::{Application, ApplicationExt, Element};
 use dictation_core::download;
 
-use crate::config::{Config, folders};
+use crate::config::{Config, Removed, folders};
 use crate::ipc::{self, Event, Request, State, Trouble};
 use crate::keys::{self, Setup, Shortcut};
 use crate::mic::{self, Microphone};
@@ -88,6 +88,11 @@ pub enum Message {
     TypedHeard(String),
     AddWord,
     RemoveWord(usize),
+    /// Puts back the deleted word that a toast tells of.
+    UndoRemove(widget::ToastId, usize),
+    /// Ctrl+Z.
+    UndoKey,
+    CloseToast(widget::ToastId),
     Download,
     Repair,
     Downloaded(setup::Step),
@@ -177,6 +182,9 @@ pub struct Window {
     default_microphone: String,
     typed: String,
     typed_heard: String,
+    /// The words deleted from the list; a place is empty once its word is back.
+    removed: Vec<Option<Removed>>,
+    toasts: widget::Toasts<Message>,
     /// Texts that went nowhere, newest first, and the one copied last.
     kept: Vec<String>,
     copied: Option<usize>,
@@ -334,6 +342,16 @@ impl Window {
         self.recording = None;
         Task::batch([inhibit_shortcuts(false).discard(), reread()])
     }
+    /// The toast of a deleted word, with Undo.
+    fn tell_removed(&mut self, r: Removed) -> Task<Message> {
+        let said = fl!("word-deleted", word = r.word.as_str());
+        let n = self.removed.len();
+        self.removed.push(Some(r));
+        let toast = widget::Toast::new(said)
+            .action(fl!("undo"), move |id| Message::UndoRemove(id, n))
+            .duration(widget::toaster::Duration::Long);
+        self.toasts.push(toast).map(cosmic::Action::App)
+    }
     fn show_text(&mut self, text: &str) {
         self.text = text_editor::Content::with_text(text);
     }
@@ -420,6 +438,8 @@ impl Application for Window {
             default_microphone: String::new(),
             typed: String::new(),
             typed_heard: String::new(),
+            removed: vec![],
+            toasts: widget::Toasts::new(Message::CloseToast),
             kept: vec![],
             copied: None,
             download,
@@ -501,6 +521,11 @@ impl Application for Window {
             event::Event::Window(window::Event::CloseRequested) => Some(Message::Close),
             event::Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) if closes(&key, modifiers) => {
                 Some(Message::CloseKey)
+            }
+            event::Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. })
+                if modifiers == keyboard::Modifiers::CTRL && key.as_ref() == keyboard::Key::Character("z") =>
+            {
+                Some(Message::UndoKey)
             }
             _ => None,
         });
@@ -602,7 +627,30 @@ impl Application for Window {
                 let heard = std::mem::take(&mut self.typed_heard);
                 self.change(|c| c.add_word(&typed, &heard));
             }
-            Message::RemoveWord(i) => self.change(|c| c.remove_word(i)),
+            Message::RemoveWord(i) => {
+                let mut gone = None;
+                self.change(|c| gone = c.remove_word(i));
+                if let Some(r) = gone {
+                    return self.tell_removed(r);
+                }
+            }
+            Message::UndoRemove(id, n) => {
+                self.toasts.remove(id);
+                if let Some(r) = self.removed.get_mut(n).and_then(Option::take) {
+                    self.change(|c| c.restore_word(r));
+                }
+            }
+            Message::UndoKey => {
+                // In a field with text in it, Ctrl+Z is the field's.
+                if self.page == Page::Words && self.typed.is_empty() && self.typed_heard.is_empty() {
+                    if let Some(r) = self.removed.iter_mut().rev().find_map(Option::take) {
+                        self.change(|c| c.restore_word(r));
+                        // The toast would still say that it is deleted.
+                        self.toasts = widget::Toasts::new(Message::CloseToast);
+                    }
+                }
+            }
+            Message::CloseToast(id) => self.toasts.remove(id),
             Message::Download => return self.download.start(false),
             Message::Repair => {
                 // The service that could not load them ends; a new one starts when the files are right.
@@ -663,7 +711,7 @@ impl Application for Window {
         Task::none()
     }
     fn view(&self) -> Element<'_, Message> {
-        view::view(self)
+        widget::toaster(&self.toasts, view::view(self))
     }
 }
 

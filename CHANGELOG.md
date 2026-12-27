@@ -23,6 +23,7 @@
 - A warning in the window goes away once its trouble is over.
 - The list of microphones says which one the system default is, keeps an unplugged one by name, and fits its names.
 - Stop and Cancel no longer move from under the pointer.
+- A deleted word can be had back with Undo or Ctrl+Z.
 - The bubble has Stop and Discard in place of its close button.
 - Discarded text and text with nowhere to go show under "Kept text" in the window, with Copy, until Prattle stops.
 

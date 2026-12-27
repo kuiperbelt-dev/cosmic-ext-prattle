@@ -66,6 +66,13 @@ pub fn add_words(list: &mut Vec<String>, typed: &str) {
     list.sort_by_key(|w| w.to_lowercase());
 }
 
+/// A word taken off the list, with what it was heard as.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Removed {
+    pub word: String,
+    pub heard: Option<String>,
+}
+
 impl Config {
     /// `add_words`, and `heard` as what is heard in place of the one word typed. A word that is there already gets it
     /// added.
@@ -88,10 +95,18 @@ impl Config {
             self.heard_as.insert(word.to_string(), all.join(", "));
         }
     }
-    pub fn remove_word(&mut self, i: usize) {
-        if i < self.words.len() {
+    pub fn remove_word(&mut self, i: usize) -> Option<Removed> {
+        (i < self.words.len()).then(|| {
             let word = self.words.remove(i);
-            self.heard_as.remove(&word);
+            let heard = self.heard_as.remove(&word);
+            Removed { word, heard }
+        })
+    }
+    /// Puts back what `remove_word` took.
+    pub fn restore_word(&mut self, r: Removed) {
+        add_words(&mut self.words, &r.word);
+        if let Some(heard) = r.heard {
+            self.heard_as.insert(r.word, heard);
         }
     }
 }
@@ -128,8 +143,13 @@ mod tests {
         c.add_word("AFC, Kalico", "calico");
         assert_eq!(c.words.len(), 4);
         assert_eq!(c.heard_as.len(), 1);
-        c.remove_word(c.words.iter().position(|w| w == "Klipper").unwrap());
+        let before = c.clone();
+        let removed = c
+            .remove_word(c.words.iter().position(|w| w == "Klipper").unwrap())
+            .unwrap();
         assert!(c.heard_as.is_empty());
+        c.restore_word(removed);
+        assert_eq!(c, before);
     }
 
     #[test]
