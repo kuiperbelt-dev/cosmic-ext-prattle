@@ -66,6 +66,28 @@ pub fn present(dir: &Path) -> bool {
         .all(|m| fs::metadata(dir.join(m.name)).is_ok_and(|f| f.len() == m.bytes))
 }
 
+/// How much of the files is there already, unfinished ones too.
+pub fn have(dir: &Path) -> u64 {
+    have_of(&ALL, dir)
+}
+
+fn have_of(files: &[&ModelFile], dir: &Path) -> u64 {
+    files
+        .iter()
+        .map(|m| {
+            let size = |name: String| fs::metadata(dir.join(name)).map(|f| f.len()).ok();
+            size(m.name.to_string())
+                .or_else(|| size(format!("{}.part", m.name)))
+                .map_or(0, |n| n.min(m.bytes))
+        })
+        .sum()
+}
+
+/// A failure of the network, not of this computer: its kind is `NotConnected`.
+fn network(e: impl std::error::Error + Send + Sync + 'static) -> io::Error {
+    io::Error::new(io::ErrorKind::NotConnected, e)
+}
+
 /// Fetches what is missing. `progress` gets the bytes done over all files, and stops the download by returning false.
 pub fn fetch(dir: &Path, progress: impl FnMut(u64) -> bool) -> io::Result<()> {
     fetch_files(&ALL, dir, progress)
@@ -112,7 +134,10 @@ fn fetch_one(m: &ModelFile, part: &Path, mut progress: impl FnMut(u64) -> bool) 
         if have > 0 {
             request = request.header("Range", format!("bytes={have}-"));
         }
-        let mut answer = request.call().map_err(io::Error::other)?;
+        let mut answer = request.call().map_err(|e| match e {
+            ureq::Error::StatusCode(_) => io::Error::other(e),
+            e => network(e),
+        })?;
         if have > 0 && answer.status() != 206 {
             // The server sends the whole file again.
             (have, hash) = (0, Sha256::new());
@@ -126,7 +151,7 @@ fn fetch_one(m: &ModelFile, part: &Path, mut progress: impl FnMut(u64) -> bool) 
         let mut body = answer.body_mut().with_config().limit(m.bytes + 1).reader();
         let mut buf = vec![0; 256 * 1024];
         loop {
-            let n = body.read(&mut buf)?;
+            let n = body.read(&mut buf).map_err(network)?;
             if n == 0 {
                 break;
             }
@@ -141,7 +166,7 @@ fn fetch_one(m: &ModelFile, part: &Path, mut progress: impl FnMut(u64) -> bool) 
     }
     if have < m.bytes {
         return Err(io::Error::new(
-            io::ErrorKind::UnexpectedEof,
+            io::ErrorKind::NotConnected,
             "the connection ended early",
         ));
     }
@@ -252,6 +277,31 @@ mod tests {
         remove_damaged_files(&[&model(""), &bad], d.path()).unwrap();
         assert!(d.path().join("m.gguf").exists());
         assert!(!d.path().join("bad.gguf").exists());
+    }
+
+    #[test]
+    fn no_server_is_told_apart_from_other_failures() {
+        let d = tempfile::tempdir().unwrap();
+        // Nothing listens on port 1.
+        let e = fetch_files(&[&model("http://127.0.0.1:1/model")], d.path(), |_| true).unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::NotConnected);
+        let (url, _rx) = server(vec![("200 OK", b"hello")]);
+        let e = fetch_files(&[&model(url)], d.path(), |_| true).unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::NotConnected, "it ended early");
+    }
+
+    #[test]
+    fn what_is_there_counts_unfinished_files_too() {
+        let d = tempfile::tempdir().unwrap();
+        let other = ModelFile {
+            name: "n.gguf",
+            ..model("")
+        };
+        let both = [&model(""), &other];
+        assert_eq!(have_of(&both, d.path()), 0);
+        fs::write(d.path().join("m.gguf"), b"hello speech").unwrap();
+        fs::write(d.path().join("n.gguf.part"), b"hel").unwrap();
+        assert_eq!(have_of(&both, d.path()), 15);
     }
 
     #[test]

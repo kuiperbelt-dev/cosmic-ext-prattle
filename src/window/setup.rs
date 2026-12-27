@@ -1,5 +1,7 @@
 //! The download of the speech models from the window.
 
+use std::io;
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 
@@ -14,17 +16,48 @@ use crate::config::folders;
 pub enum Step {
     Bytes(u64),
     Done,
-    Failed(String),
+    Failed(Failure),
     Canceled,
+}
+
+/// Why a download stopped.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Failure {
+    Network,
+    /// The disk has no room for what is missing.
+    Space,
+    Other(String),
+}
+
+impl From<io::Error> for Failure {
+    fn from(e: io::Error) -> Self {
+        match e.kind() {
+            io::ErrorKind::NotConnected => Failure::Network,
+            io::ErrorKind::StorageFull => Failure::Space,
+            _ => Failure::Other(e.to_string()),
+        }
+    }
+}
+
+/// Says so before the download begins, when the disk that holds `dir` has less than `need` bytes free.
+fn room(dir: &Path, need: u64) -> io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    let disk = rustix::fs::statvfs(dir)?;
+    if disk.f_bavail * disk.f_frsize < need {
+        return Err(io::ErrorKind::StorageFull.into());
+    }
+    Ok(())
 }
 
 #[derive(Default)]
 pub struct Download {
     /// Bytes so far, while it runs.
     pub bytes: Option<u64>,
-    pub failed: Option<String>,
-    /// Some of it is there already.
-    pub begun: bool,
+    pub failed: Option<Failure>,
+    /// What is there while none runs.
+    pub have: u64,
+    /// Asked to stop, and not yet stopped.
+    pub canceling: bool,
     stop: Arc<AtomicBool>,
 }
 
@@ -34,7 +67,7 @@ impl Download {
         if self.bytes.is_some() {
             return Task::none();
         }
-        (self.bytes, self.failed, self.begun) = (Some(0), None, true);
+        (self.bytes, self.failed, self.canceling) = (Some(self.have), None, false);
         self.stop = Arc::default();
         let stop = self.stop.clone();
         cosmic::task::stream(cosmic::iced::stream::channel(
@@ -50,6 +83,7 @@ impl Download {
                     } else {
                         Ok(())
                     };
+                    let checked = checked.and_then(|()| room(&files, download::total_bytes() - download::have(&files)));
                     let mut tell = |bytes| {
                         // A step the progress bar can show.
                         if bytes >= told + (4 << 20) {
@@ -61,8 +95,10 @@ impl Download {
                     let result = checked.and_then(|()| download::fetch(&files, &mut tell));
                     let _ = tx.send(match result {
                         Ok(()) => Step::Done,
+                        // Canceled while it was still connecting, which only fails by running out of time.
+                        Err(_) if stop.load(SeqCst) => Step::Canceled,
                         Err(e) if e.kind() == std::io::ErrorKind::Interrupted => Step::Canceled,
-                        Err(e) => Step::Failed(e.to_string()),
+                        Err(e) => Step::Failed(e.into()),
                     });
                 });
                 while let Some(step) = rx.recv().await {
@@ -75,9 +111,18 @@ impl Download {
     }
     pub fn cancel(&mut self) {
         self.stop.store(true, SeqCst);
+        self.canceling = true;
+    }
+    /// Looks at what is on disk.
+    pub fn look(&mut self) {
+        self.have = download::have(&folders().models);
     }
     /// True once everything is there.
     pub fn step(&mut self, step: Step) -> bool {
+        if !matches!(step, Step::Bytes(_)) {
+            self.canceling = false;
+            self.look();
+        }
         match step {
             Step::Bytes(n) => self.bytes = Some(n),
             Step::Done => {
@@ -88,5 +133,25 @@ impl Download {
             Step::Failed(why) => (self.bytes, self.failed) = (None, Some(why)),
         }
         false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failure_is_told_by_what_the_user_can_do() {
+        let of = |kind| Failure::from(io::Error::new(kind, "why"));
+        assert_eq!(of(io::ErrorKind::NotConnected), Failure::Network);
+        assert_eq!(of(io::ErrorKind::StorageFull), Failure::Space);
+        assert_eq!(of(io::ErrorKind::PermissionDenied), Failure::Other("why".into()));
+    }
+
+    #[test]
+    fn a_full_disk_is_seen_before_the_download() {
+        let d = tempfile::tempdir().unwrap();
+        assert!(room(d.path(), 1).is_ok());
+        assert_eq!(room(d.path(), u64::MAX).unwrap_err().kind(), io::ErrorKind::StorageFull);
     }
 }

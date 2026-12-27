@@ -7,6 +7,7 @@ use cosmic::widget::{self, settings, text};
 use cosmic::{Element, theme};
 use dictation_core::download;
 
+use super::setup::Failure;
 use super::{Message, Page, Trying, Window};
 use crate::keys::{KEY_LABEL, Shortcut, shown};
 use crate::{NAME, fl, meter};
@@ -66,20 +67,31 @@ fn setup(w: &Window) -> Element<'_, Message> {
             .into();
     }
     let total = download::total_bytes();
+    let have = w.download.have;
+    let start = if have > 0 {
+        fl!("setup-again")
+    } else {
+        fl!("setup-download")
+    };
     let row = match w.download.bytes {
-        Some(done) => settings::item::builder(fl!("setup-models"))
-            .description(fl!("setup-progress", done = gigabytes(done), total = gigabytes(total)))
-            .control(widget::button::standard(fl!("cancel")).on_press(Message::CancelDownload)),
+        Some(done) => {
+            let (status, cancel) = if w.download.canceling {
+                (fl!("canceling"), None)
+            } else {
+                let progress = fl!("setup-progress", done = gigabytes(done), total = gigabytes(total));
+                (progress, Some(Message::CancelDownload))
+            };
+            settings::item::builder(fl!("setup-models"))
+                .description(status)
+                .control(widget::button::standard(fl!("cancel")).on_press_maybe(cancel))
+        }
         None => settings::item::builder(fl!("setup-models"))
-            .description(fl!("setup-size", size = gigabytes(total)))
-            .control(
-                widget::button::suggested(if w.download.begun {
-                    fl!("setup-again")
-                } else {
-                    fl!("setup-download")
-                })
-                .on_press(Message::Download),
-            ),
+            .description(if have > 0 {
+                fl!("setup-here", done = gigabytes(have), total = gigabytes(total))
+            } else {
+                fl!("setup-size", size = gigabytes(total))
+            })
+            .control(widget::button::suggested(start.clone()).on_press(Message::Download)),
     };
     let mut section = settings::section()
         .title(fl!("setup-title"))
@@ -89,7 +101,11 @@ fn setup(w: &Window) -> Element<'_, Message> {
         section = section.add(widget::determinate_linear(done as f32 / total as f32).width(Length::Fill));
     }
     if let Some(why) = &w.download.failed {
-        section = section.add(text::body(fl!("setup-failed", why = why.as_str())));
+        section = section.add(text::body(match why {
+            Failure::Network => fl!("setup-offline", button = start),
+            Failure::Space => fl!("setup-space", size = gigabytes(total - have)),
+            Failure::Other(why) => fl!("setup-failed", why = why.as_str()),
+        }));
     }
     section.into()
 }

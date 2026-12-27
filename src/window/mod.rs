@@ -39,7 +39,9 @@ static WATCH: Mutex<Option<UnixStream>> = Mutex::new(None);
 static FOCUSED: AtomicBool = AtomicBool::new(false);
 
 pub fn run() -> cosmic::iced::Result {
+    // Closing is asked about: a download ends with the window.
     let settings = cosmic::app::Settings::default()
+        .exit_on_close(false)
         .size(Size::new(640.0, 760.0))
         .size_limits(cosmic::iced::Limits::NONE.min_width(400.0).min_height(360.0));
     cosmic::app::run_single_instance::<Window>(settings, Flags)
@@ -100,6 +102,10 @@ pub enum Message {
     PageShown,
     Open(String),
     CloseNote,
+    /// The window is to close: asks first while a download runs.
+    Close,
+    Quit,
+    KeepOpen,
     /// Copies the kept text with this index.
     Copy(usize),
 }
@@ -173,6 +179,8 @@ pub struct Window {
     copied: Option<usize>,
     download: Download,
     note: Option<String>,
+    /// The question whether to stop the download is open.
+    closing: bool,
     about: About,
     about_open: bool,
     /// How far the page is scrolled.
@@ -367,6 +375,8 @@ impl Application for Window {
         crate::fl::init();
         core.set_header_title(NAME.into());
         let config = Config::load();
+        let mut download = Download::default();
+        download.look();
         let mut w = Window {
             core,
             set_up: download::present(&folders().models),
@@ -385,7 +395,8 @@ impl Application for Window {
             typed_heard: String::new(),
             kept: vec![],
             copied: None,
-            download: Download::default(),
+            download,
+            closing: false,
             note: None,
             about: about(),
             about_open: false,
@@ -425,7 +436,23 @@ impl Application for Window {
             self.core.set_show_context(self.about_open);
         }
     }
+    fn on_app_exit(&mut self) -> Option<Message> {
+        Some(Message::Close)
+    }
+    fn dialog(&self) -> Option<Element<'_, Message>> {
+        self.closing.then(|| {
+            widget::dialog()
+                .title(fl!("close-title"))
+                .body(fl!("close-body"))
+                .primary_action(widget::button::suggested(fl!("close-keep")).on_press(Message::KeepOpen))
+                .secondary_action(widget::button::standard(fl!("close-stop")).on_press(Message::Quit))
+                .into()
+        })
+    }
     fn on_escape(&mut self) -> Task<Message> {
+        if std::mem::take(&mut self.closing) {
+            return Task::none();
+        }
         if self.recording.is_some() {
             return self.update(Message::Record(false));
         }
@@ -440,6 +467,7 @@ impl Application for Window {
         let focus = event::listen_with(|e, _, _| match e {
             event::Event::Window(window::Event::Focused) => Some(Message::Focus(true)),
             event::Event::Window(window::Event::Unfocused) => Some(Message::Focus(false)),
+            event::Event::Window(window::Event::CloseRequested) => Some(Message::Close),
             _ => None,
         });
         let keys = if self.recording.as_ref().is_some_and(|r| r.taken.is_none()) {
@@ -548,6 +576,7 @@ impl Application for Window {
             }
             Message::CancelDownload => self.download.cancel(),
             Message::Downloaded(step) => {
+                self.closing &= matches!(step, setup::Step::Bytes(_));
                 if self.download.step(step) {
                     self.set_up = true;
                     self.use_shortcut(false);
@@ -572,6 +601,14 @@ impl Application for Window {
                 }
             }
             Message::CloseNote => self.note = None,
+            Message::Close => {
+                if self.download.bytes.is_none() {
+                    return self.update(Message::Quit);
+                }
+                self.closing = true;
+            }
+            Message::Quit => return cosmic::iced::exit(),
+            Message::KeepOpen => self.closing = false,
             Message::Copy(i) => {
                 if let Some(text) = self.kept.get(i) {
                     self.copied = Some(i);
