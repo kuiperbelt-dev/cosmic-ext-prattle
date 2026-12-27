@@ -88,13 +88,16 @@ fn setup(w: &Window) -> Element<'_, Message> {
                 .description(status)
                 .control(widget::button::standard(fl!("cancel")).on_press_maybe(cancel))
         }
-        None => settings::item::builder(fl!("setup-models"))
-            .description(if have > 0 {
-                fl!("setup-here", done = gigabytes(have), total = gigabytes(total))
-            } else {
-                fl!("setup-size", size = gigabytes(total))
-            })
-            .control(widget::button::suggested(start.clone()).on_press(Message::Download)),
+        None => if have > 0 {
+            settings::item::builder(fl!("setup-models")).description(fl!(
+                "setup-here",
+                done = gigabytes(have),
+                total = gigabytes(total)
+            ))
+        } else {
+            settings::item::builder(fl!("setup-needs", size = gigabytes(total)))
+        }
+        .control(widget::button::suggested(start.clone()).on_press(Message::Download)),
     };
     let mut section = settings::section()
         .title(fl!("setup-title"))
@@ -120,9 +123,8 @@ fn switch(w: &Window) -> Element<'_, Message> {
         Some(s) if s.failed => fl!("trouble-models"),
         Some(s) if s.blocked => fl!("status-blocked"),
         Some(s) if !s.ready => fl!("status-starting"),
-        Some(s) if s.gpu.is_some() => fl!("status-gpu"),
-        Some(s) if s.testing => fl!("status-testing"),
-        Some(_) => fl!("status-cpu"),
+        Some(s) if s.gpu.is_none() && s.testing => fl!("status-testing"),
+        Some(_) => fl!("status-ready"),
     };
     let failed = w.config.enabled && w.service.as_ref().is_some_and(|s| s.failed);
     settings::section()
