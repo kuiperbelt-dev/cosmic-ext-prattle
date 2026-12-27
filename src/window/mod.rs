@@ -180,6 +180,8 @@ pub struct Window {
     copied: Option<usize>,
     download: Download,
     note: Option<String>,
+    /// The trouble of the service that the note tells of, if it does: it goes when that is over.
+    note_of: Option<Trouble>,
     /// The question whether to stop the download is open.
     closing: bool,
     about: About,
@@ -223,6 +225,16 @@ fn drawer_beside(width: f32, scale: f32) -> bool {
 /// Ctrl+W and Ctrl+Q.
 fn closes(key: &keyboard::Key, held: keyboard::Modifiers) -> bool {
     held == keyboard::Modifiers::CTRL && matches!(key.as_ref(), keyboard::Key::Character("w" | "q"))
+}
+
+/// Whether a trouble that was told of has ended, by what the service says about itself now.
+fn over(t: Trouble, now: &State) -> bool {
+    match t {
+        Trouble::Blocked => !now.blocked,
+        Trouble::StillStarting => now.ready,
+        Trouble::ModelsFailed => now.ready && !now.failed,
+        _ => false,
+    }
 }
 
 /// Sends one request on a connection of its own. The service may be off, which is no error here.
@@ -330,6 +342,9 @@ impl Window {
                     self.config = Config::load();
                     report_focus();
                 }
+                if self.note_of.is_some_and(|t| over(t, &s)) {
+                    (self.note, self.note_of) = (None, None);
+                }
                 self.service = Some(s);
             }
             Event::Listening { here: true } => {
@@ -358,6 +373,7 @@ impl Window {
                 // The kept text's section says these.
                 if !matches!(t, Trouble::NoField | Trouble::Discarded) {
                     self.note = Some(crate::service::trouble(t));
+                    self.note_of = Some(t);
                 }
             }
             _ => {}
@@ -404,6 +420,7 @@ impl Application for Window {
             download,
             closing: false,
             note: None,
+            note_of: None,
             about: about(),
             about_open: false,
             scrolled: AbsoluteOffset::default(),
@@ -741,6 +758,25 @@ mod tests {
         assert!(!closes(&key("w"), Modifiers::empty()));
         assert!(!closes(&key("q"), Modifiers::CTRL | Modifiers::SHIFT));
         assert!(!closes(&key("e"), Modifiers::CTRL));
+    }
+
+    #[test]
+    fn a_note_about_the_service_goes_when_its_trouble_does() {
+        let ready = State {
+            ready: true,
+            ..State::default()
+        };
+        assert!(over(Trouble::Blocked, &ready));
+        assert!(!over(
+            Trouble::Blocked,
+            &State {
+                blocked: true,
+                ..ready.clone()
+            }
+        ));
+        assert!(over(Trouble::StillStarting, &ready));
+        assert!(!over(Trouble::StillStarting, &State::default()));
+        assert!(!over(Trouble::NoSpeech, &ready), "not about the service");
     }
 
     #[test]
