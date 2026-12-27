@@ -9,7 +9,7 @@ status-blocked = Another input method, such as IBus or Fcitx, is running. Quit i
 status-stopped = Not running.
 
 setup-title = Set up
-setup-body = Hold a key and talk, and the words appear at the cursor. Your voice stays on this computer.
+setup-body = Hold Super+D and talk, and the words appear at the cursor. Your voice stays on this computer.
 setup-models = Speech models
 setup-needs = Prattle needs a { $size } GB download, once. After that it works without a network.
 setup-download = Download

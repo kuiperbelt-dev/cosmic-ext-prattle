@@ -24,8 +24,8 @@ sudo apt install ./cosmic-ext-prattle_*_amd64.deb
 
 It installs on Pop!_OS 24.04, Ubuntu 24.04 and Debian 13, or newer (amd64).
 
-Open Prattle and press Download. That fetches the speech models (1.5 GB, once) from huggingface.co and sets Super+D. If
-that key is taken, the window says so.
+Open Prattle and press Download. That fetches the speech models (1.5 GB, once) from huggingface.co. Then press "Use
+Super+D" for the shortcut. If that key is taken, the window says so.
 
 ## What it needs
 

@@ -25,6 +25,7 @@
 - Stop and Cancel no longer move from under the pointer.
 - A deleted word can be had back with Undo or Ctrl+Z.
 - Plainer words on the first page, in the status line and under "Say punctuation aloud".
+- Setting up no longer takes Super+D by itself: press "Use Super+D" for it.
 - The bubble has Stop and Discard in place of its close button.
 - Discarded text and text with nowhere to go show under "Kept text" in the window, with Copy, until Prattle stops.
 

@@ -662,8 +662,8 @@ impl Application for Window {
             Message::Downloaded(step) => {
                 self.closing &= matches!(step, setup::Step::Bytes(_));
                 if self.download.step(step) {
+                    // The shortcut is offered in its row, and set only with a press there.
                     self.set_up = true;
-                    self.use_shortcut(false);
                     self.enable(true);
                     return reread();
                 }
