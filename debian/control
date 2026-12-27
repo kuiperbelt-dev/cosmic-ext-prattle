@@ -14,9 +14,9 @@ Build-Depends:
     rust-all,
     spirv-headers,
 Standards-Version: 4.6.2
-Homepage: https://github.com/prestonbrown/cosmic-ext-prattle
-Vcs-Browser: https://github.com/prestonbrown/cosmic-ext-prattle
-Vcs-Git: https://github.com/prestonbrown/cosmic-ext-prattle.git
+Homepage: https://github.com/kuiperbelt-dev/cosmic-ext-prattle
+Vcs-Browser: https://github.com/kuiperbelt-dev/cosmic-ext-prattle
+Vcs-Git: https://github.com/kuiperbelt-dev/cosmic-ext-prattle.git
 Rules-Requires-Root: no
 
 Package: cosmic-ext-prattle

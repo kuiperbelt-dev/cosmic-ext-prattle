@@ -207,6 +207,7 @@ mod tests {
     fn cosmic_apps_need_the_bubble() {
         assert!(!draws_live_text("com.system76.CosmicTerm"));
         assert!(!draws_live_text("io.github.prestonbrown.cosmic_ext_contacts"));
+        assert!(!draws_live_text("dev.kuiperbelt.Contacts"));
         assert!(draws_live_text("kitty"));
         assert!(draws_live_text("libreoffice-writer"));
         assert!(!draws_live_text(""), "a launcher or the panel");

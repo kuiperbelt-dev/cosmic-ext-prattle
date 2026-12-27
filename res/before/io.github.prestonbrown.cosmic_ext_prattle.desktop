@@ -1,0 +1,10 @@
+# The app under its ID up to version 0.2.2, for what still names it: a pin in the dock.
+# No StartupWMClass: this entry offers itself nowhere. Goes away with version 0.2.5.
+[Desktop Entry]
+Type=Application
+Name=Prattle
+Exec=cosmic-ext-prattle
+Icon=dev.kuiperbelt.Prattle
+Terminal=false
+NoDisplay=true
+StartupNotify=true

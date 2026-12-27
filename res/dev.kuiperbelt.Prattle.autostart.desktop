@@ -3,6 +3,6 @@ Type=Application
 Name=Prattle
 Comment=Keeps dictation ready. Does nothing until it is switched on in the Prattle window.
 Exec=cosmic-ext-prattle serve
-Icon=io.github.prestonbrown.cosmic_ext_prattle
+Icon=dev.kuiperbelt.Prattle
 NoDisplay=true
 OnlyShowIn=COSMIC;

@@ -27,11 +27,12 @@ dpkg -L cosmic-ext-prattle | sort > /tmp/files
 dpkg-query -W -f="\${Conffiles}" cosmic-ext-prattle | awk "NF {print \$1}" > /tmp/conffiles
 echo "conffiles: $(tr "\n" " " < /tmp/conffiles)"
 for f in /usr/bin/cosmic-ext-prattle \
-    /etc/xdg/autostart/io.github.prestonbrown.cosmic_ext_prattle.desktop \
+    /etc/xdg/autostart/dev.kuiperbelt.Prattle.desktop \
+    /usr/share/applications/dev.kuiperbelt.Prattle.desktop \
     /usr/share/applications/io.github.prestonbrown.cosmic_ext_prattle.desktop \
-    /usr/share/icons/hicolor/scalable/apps/io.github.prestonbrown.cosmic_ext_prattle.svg \
-    /usr/share/icons/hicolor/symbolic/apps/io.github.prestonbrown.cosmic_ext_prattle-symbolic.svg \
-    /usr/share/metainfo/io.github.prestonbrown.cosmic_ext_prattle.metainfo.xml \
+    /usr/share/icons/hicolor/scalable/apps/dev.kuiperbelt.Prattle.svg \
+    /usr/share/icons/hicolor/symbolic/apps/dev.kuiperbelt.Prattle-symbolic.svg \
+    /usr/share/metainfo/dev.kuiperbelt.Prattle.metainfo.xml \
     /usr/share/doc/cosmic-ext-prattle/copyright; do
     test -e "$f" || { echo "missing $f"; exit 1; }
 done

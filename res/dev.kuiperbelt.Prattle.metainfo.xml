@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <component type="desktop-application">
-  <id>io.github.prestonbrown.cosmic_ext_prattle</id>
+  <id>dev.kuiperbelt.Prattle</id>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>GPL-3.0-or-later</project_license>
 
@@ -29,18 +29,18 @@
     </p>
   </description>
 
-  <launchable type="desktop-id">io.github.prestonbrown.cosmic_ext_prattle.desktop</launchable>
+  <launchable type="desktop-id">dev.kuiperbelt.Prattle.desktop</launchable>
 
-  <url type="homepage">https://github.com/prestonbrown/cosmic-ext-prattle</url>
+  <url type="homepage">https://github.com/kuiperbelt-dev/cosmic-ext-prattle</url>
 
   <screenshots>
     <screenshot type="default">
       <caption>Talking, with the text going into COSMIC Text Editor</caption>
-      <image>https://raw.githubusercontent.com/prestonbrown/cosmic-ext-prattle/main/docs/images/bubble.png</image>
+      <image>https://raw.githubusercontent.com/kuiperbelt-dev/cosmic-ext-prattle/main/docs/images/bubble.png</image>
     </screenshot>
     <screenshot>
       <caption>The window</caption>
-      <image>https://raw.githubusercontent.com/prestonbrown/cosmic-ext-prattle/main/docs/images/window.png</image>
+      <image>https://raw.githubusercontent.com/kuiperbelt-dev/cosmic-ext-prattle/main/docs/images/window.png</image>
     </screenshot>
   </screenshots>
 
@@ -55,7 +55,12 @@
     <control>voice</control>
   </supports>
 
+  <replaces>
+    <id>io.github.prestonbrown.cosmic_ext_prattle</id>
+  </replaces>
+
   <provides>
+    <id>io.github.prestonbrown.cosmic_ext_prattle</id>
     <id>com.system76.CosmicApplication</id>
     <binary>cosmic-ext-prattle</binary>
   </provides>
@@ -64,6 +69,7 @@
     <release version="0.2.3" date="2026-12-26">
       <description>
         <p>In a wide window, About opens beside the settings. About has a link to send feedback.</p>
+        <p>Prattle has a new icon and a new app ID. Your settings and words come along.</p>
         <p>The bubble has Stop and Discard, and discarded text can be had back. Prattle says when it cannot hear you, and no longer takes a shortcut by itself.</p>
       </description>
     </release>
