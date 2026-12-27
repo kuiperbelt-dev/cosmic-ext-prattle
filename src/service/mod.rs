@@ -19,7 +19,7 @@ use dictation_core::{download, log};
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::config::{Config, folders};
-use crate::ipc::{self, Event, Request, State};
+use crate::ipc::{self, Event, Request, State, Trouble};
 pub use bubble::trouble;
 pub use hear::work;
 use input::{In, Inbox, Service};
@@ -65,6 +65,22 @@ impl Outlet {
             self.watchers.lock().unwrap_or_else(|e| e.into_inner()).push(from);
         }
     }
+}
+
+/// The bubble of the shortcut while dictation is switched off, with a button to turn it on. It ends by itself.
+pub fn say_off() -> std::io::Result<()> {
+    let lock = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(ipc::socket_path()?.with_extension("off.lock"))?;
+    // One bubble, however often the shortcut is pressed.
+    if lock.try_lock().is_err() {
+        return Ok(());
+    }
+    let (bubble, news) = tokio::sync::mpsc::unbounded_channel();
+    let _ = bubble.send(bubble::Message::Event(Event::Trouble(Trouble::Off)));
+    bubble::run(news).map_err(std::io::Error::other)
 }
 
 pub fn serve() -> Result<(), Box<dyn std::error::Error>> {

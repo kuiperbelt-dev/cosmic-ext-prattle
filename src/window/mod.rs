@@ -312,6 +312,8 @@ impl Window {
         match e {
             Event::State(s) => {
                 if self.service.is_none() {
+                    // The bubble may have switched dictation on.
+                    self.config = Config::load();
                     report_focus();
                 }
                 self.service = Some(s);

@@ -50,8 +50,12 @@ fn start() -> std::io::Result<()> {
     if let Ok(s) = ipc::connect() {
         return ipc::send(&s, &ipc::Request::Start);
     }
-    let ready = config::Config::load().enabled && dictation_core::download::present(&config::folders().models);
-    if ready { spawn(&["serve"]) } else { spawn(&[]) }
+    let set_up = dictation_core::download::present(&config::folders().models);
+    match (set_up, config::Config::load().enabled) {
+        (true, true) => spawn(&["serve"]),
+        (true, false) => service::say_off(),
+        (false, _) => spawn(&[]),
+    }
 }
 
 /// The CPU code is built for processors from 2013 on.

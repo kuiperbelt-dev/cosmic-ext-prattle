@@ -16,6 +16,7 @@
 - In "Your words" you can add what a word is heard as, such as "clipper" for Klipper.
 - With a muted microphone, the bubble says so after two seconds.
 - "No speech heard." when a dictation ends without a word.
+- With dictation off, the shortcut says so and offers to turn it on.
 - The bubble has Stop and Discard in place of its close button.
 - Discarded text and text with nowhere to go show under "Kept text" in the window, with Copy, until Prattle stops.
 

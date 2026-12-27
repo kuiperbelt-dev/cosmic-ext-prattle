@@ -19,6 +19,7 @@ use cosmic::widget::{self, container, text};
 use cosmic::{Application, Element, executor, theme};
 use tokio::sync::mpsc::UnboundedReceiver;
 
+use crate::config::Config;
 use crate::ipc::{self, Event, Request, Trouble};
 use crate::{APP_ID, fl, meter};
 
@@ -33,6 +34,8 @@ const MARGIN: i32 = 56;
 const FITS: usize = 62;
 /// How long a message stays.
 const READ: Duration = Duration::from_secs(4);
+/// How long one with a button stays.
+const DECIDE: Duration = Duration::from_secs(8);
 
 static NEWS: Mutex<Option<UnboundedReceiver<Message>>> = Mutex::new(None);
 
@@ -45,6 +48,8 @@ pub enum Message {
     Stop,
     /// Keeps the text out of the app.
     Discard,
+    /// Switches dictation on, from the bubble that says it is off.
+    TurnOn,
     /// The message with this number has been up long enough.
     Expired(u64),
 }
@@ -104,6 +109,7 @@ pub fn trouble(t: Trouble) -> String {
         Trouble::NoField => fl!("trouble-no-field"),
         Trouble::ModelsFailed => fl!("trouble-models"),
         Trouble::Discarded => fl!("trouble-discarded"),
+        Trouble::Off => fl!("trouble-off"),
         Trouble::NoSpeech => fl!("trouble-no-speech"),
     }
 }
@@ -117,7 +123,7 @@ impl Bubble {
                 (false, Some(_)) => (LATCHED, true),
                 (true, Some(_)) => (LATCHED_WIDE, true),
             },
-            Shows::Trouble(_) => (WIDE, false),
+            Shows::Trouble(t) => (WIDE, *t == Trouble::Off),
         };
         let gone = self.hide();
         self.shows = Some(what);
@@ -224,8 +230,9 @@ impl Bubble {
             Event::Trouble(t) => {
                 self.messages += 1;
                 let n = self.messages;
+                let stays = if t == Trouble::Off { DECIDE } else { READ };
                 let later = cosmic::task::future(async move {
-                    tokio::time::sleep(READ).await;
+                    tokio::time::sleep(stays).await;
                     Message::Expired(n)
                 });
                 return Task::batch([self.show(Shows::Trouble(t)), later]);
@@ -301,6 +308,22 @@ impl Application for Bubble {
                 let _ = ipc::connect().and_then(|s| ipc::send(&s, &request));
                 Task::none()
             }
+            Message::TurnOn => {
+                let mut config = Config::load();
+                config.enabled = true;
+                if let Err(e) = config
+                    .save()
+                    .map_err(|e| e.to_string())
+                    .and_then(|()| crate::spawn(&["serve"]).map_err(|e| e.to_string()))
+                {
+                    dictation_core::log(format!("dictation could not be turned on: {e}"));
+                }
+                std::process::exit(0)
+            }
+            // Nothing else runs in the process that says dictation is off.
+            Message::Expired(n) if n == self.messages && self.shows == Some(Shows::Trouble(Trouble::Off)) => {
+                std::process::exit(0)
+            }
             Message::Expired(n) if n == self.messages => self.hide(),
             Message::Expired(_) => Task::none(),
         }
@@ -322,7 +345,11 @@ impl Application for Bubble {
                 };
                 row = row
                     .push(widget::icon::from_name(icon).size(16))
-                    .push(text::body(trouble(*t)));
+                    .push(text::body(trouble(*t)))
+                    .push_maybe(
+                        (*t == Trouble::Off)
+                            .then(|| widget::button::suggested(fl!("turn-on")).on_press(Message::TurnOn)),
+                    );
             }
             Some(Shows::Listening {
                 text: live,
