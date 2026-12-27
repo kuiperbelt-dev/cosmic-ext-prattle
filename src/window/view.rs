@@ -147,6 +147,7 @@ fn try_it(w: &Window) -> Element<'_, Message> {
         (Trying::No, Some(Shortcut::Set { keys, lone: false })) => fl!("try-hint", key = keys.as_str()),
         (Trying::No, Some(Shortcut::Set { keys, lone: true })) => fl!("try-hint-tap", key = keys.as_str()),
         (Trying::No, _) => fl!("try-hint-no-key"),
+        (Trying::Listening, _) if w.muted => fl!("muted"),
         (Trying::Listening, _) if !w.hears => fl!("status-starting"),
         _ => fl!("listening"),
     };

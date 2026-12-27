@@ -51,6 +51,8 @@ pub enum Event {
     /// Loudness, 0 to 1.
     Level(f32),
     Live(String),
+    /// The microphone sends nothing but silence, or sends sound after all.
+    Muted(bool),
     /// The recording is over and the final text is being made.
     Thinking,
     Final {

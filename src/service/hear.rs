@@ -40,6 +40,8 @@ const PAUSE: f32 = 0.4;
 const KEPT: usize = RATE * 2;
 /// A muted microphone sends samples below this.
 const SILENCE: f32 = 0.0005;
+/// Silence this long from the start, and the user is told at once.
+const DEAF: usize = RATE * 2;
 
 /// With nothing to do for this long, the process is not needed.
 const KEEP: Duration = Duration::from_secs(30);
@@ -74,6 +76,8 @@ pub enum Heard {
     /// The microphone hears from here on.
     Hearing,
     Level(f32),
+    /// Nothing but silence has come for a while, or sound has come after that.
+    Muted(bool),
     /// What was said since the last piece, still changing.
     Live(String),
     /// Whole sentences that will not change any more. More is coming.
@@ -182,6 +186,10 @@ struct Ear<'a> {
     look_at: usize,
     /// A piece has been cut off.
     cut: bool,
+    /// Something other than silence has come.
+    sounded: bool,
+    /// The user has been told that nothing does.
+    muted: bool,
 }
 
 impl<'a> Ear<'a> {
@@ -198,6 +206,8 @@ impl<'a> Ear<'a> {
             quiet: 0,
             look_at: 0,
             cut: false,
+            sounded: false,
+            muted: false,
         })
     }
     /// Whether all sound is in: the key is up, or the recorder failed.
@@ -240,6 +250,12 @@ impl<'a> Ear<'a> {
             self.hears = true;
             log(format!("hears after {} ms", self.began.elapsed().as_millis()));
             tell(Heard::Hearing);
+        }
+        self.sounded |= sound.iter().any(|s| s.abs() >= SILENCE);
+        let muted = !self.sounded && self.all.len() >= DEAF;
+        if muted != self.muted {
+            self.muted = muted;
+            tell(Heard::Muted(muted));
         }
         let loud = level(&sound);
         self.quiet = if loud > PAUSE { 0 } else { self.quiet + sound.len() };

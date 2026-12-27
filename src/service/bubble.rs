@@ -75,6 +75,8 @@ struct Bubble {
     levels: meter::Levels,
     /// The microphone hears; until then talking is lost.
     hears: bool,
+    /// It sends nothing but silence.
+    muted: bool,
     messages: u64,
 }
 
@@ -108,11 +110,11 @@ pub fn trouble(t: Trouble) -> String {
 impl Bubble {
     fn show(&mut self, what: Shows) -> Task<Message> {
         let (width, clicks) = match &what {
-            Shows::Listening { text, latched, .. } => match (text, latched) {
-                (None, None) => (NARROW, false),
-                (Some(_), None) => (WIDE, false),
-                (None, Some(_)) => (LATCHED, true),
-                (Some(_), Some(_)) => (LATCHED_WIDE, true),
+            Shows::Listening { text, latched, .. } => match (text.is_some() || self.muted, latched) {
+                (false, None) => (NARROW, false),
+                (true, None) => (WIDE, false),
+                (false, Some(_)) => (LATCHED, true),
+                (true, Some(_)) => (LATCHED_WIDE, true),
             },
             Shows::Trouble(_) => (WIDE, false),
         };
@@ -183,9 +185,17 @@ impl Bubble {
             Event::Listening { here: false } => {
                 self.levels = meter::Levels::default();
                 self.hears = false;
+                self.muted = false;
                 self.messages += 1;
             }
             Event::Hearing => self.hears = true,
+            Event::Muted(muted) => {
+                self.muted = muted;
+                // The narrow bubble has no room to say it.
+                if let Some(shows @ Shows::Listening { .. }) = self.shows.clone() {
+                    return self.show(shows);
+                }
+            }
             Event::Level(l) => self.levels.push(l),
             Event::Live(t) => {
                 if let Some(Shows::Listening { text: Some(text), .. }) = &mut self.shows {
@@ -246,6 +256,7 @@ impl Application for Bubble {
                 shows: None,
                 levels: Default::default(),
                 hears: false,
+                muted: false,
                 messages: 0,
             },
             Task::none(),
@@ -318,8 +329,11 @@ impl Application for Bubble {
                 latched,
             }) => {
                 row = row.push(meter::view(&self.levels, *thinking));
-                if let Some(live) = live {
-                    let line = if live.is_empty() && !self.hears {
+                let muted = self.muted.then(|| fl!("muted"));
+                if let Some(live) = live.as_ref().or(muted.as_ref()) {
+                    let line = if let Some(muted) = &muted {
+                        muted.clone()
+                    } else if live.is_empty() && !self.hears {
                         fl!("status-starting")
                     } else if live.is_empty() {
                         fl!("listening")
@@ -332,15 +346,16 @@ impl Application for Bubble {
                             .width(Length::Fill),
                     );
                 }
+                let live = live.is_some() || self.muted;
                 if let Some(hint) = latched {
                     // With live text, that line says it already.
-                    let hint = if self.hears || live.is_some() {
+                    let hint = if self.hears || live {
                         text::caption(hint.as_str())
                     } else {
                         text::caption(fl!("status-starting"))
                     };
                     row = row
-                        .push(if live.is_some() { hint } else { hint.width(Length::Fill) })
+                        .push(if live { hint } else { hint.width(Length::Fill) })
                         .push_maybe(
                             (!thinking).then(|| widget::button::standard(fl!("try-stop")).on_press(Message::Stop)),
                         )

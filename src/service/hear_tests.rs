@@ -15,6 +15,38 @@ fn a_waking_microphone_does_not_hear_yet() {
     assert!(awake(&zeros, 16_000), "a whole second: muted, not waking");
 }
 
+#[test]
+fn a_muted_microphone_is_told_of_after_two_seconds_and_taken_back_when_it_sounds() {
+    let (send, sound) = channel();
+    let stop = Arc::new(AtomicBool::new(false));
+    let mut fake = Fake {
+        seen: Arc::default(),
+        sound: Some(sound),
+        writes: Duration::ZERO,
+        slow_once: Duration::ZERO,
+        gpu_step: Duration::ZERO,
+        has_gpu: false,
+        spare: false,
+    };
+    let mut ear = Ear::open(&mut fake, "", &stop).unwrap();
+    let told = Mutex::new(vec![]);
+    let tell = |h| {
+        if let Heard::Muted(m) = h {
+            told.lock().unwrap().push(m);
+        }
+    };
+    let mut hear = |seconds: f32, level: f32| {
+        send.send(vec![level; (RATE as f32 * seconds) as usize]).unwrap();
+        ear.take(Duration::from_secs(1), &tell);
+        std::mem::take(&mut *told.lock().unwrap())
+    };
+    assert_eq!(hear(1.9, 0.0), Vec::<bool>::new());
+    assert_eq!(hear(0.2, 0.0), [true]);
+    assert_eq!(hear(1.0, 0.0), Vec::<bool>::new(), "said once");
+    assert_eq!(hear(0.1, 0.01), [false]);
+    assert_eq!(hear(5.0, 0.0), Vec::<bool>::new(), "a pause is not a muted microphone");
+}
+
 // Made-up speech: word k is the k-th second, 0.4 s of sound whose loudness says k, then silence. Every fourth word
 // ends a sentence.
 

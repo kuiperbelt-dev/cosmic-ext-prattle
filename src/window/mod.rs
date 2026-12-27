@@ -160,6 +160,8 @@ pub struct Window {
     levels: meter::Levels,
     /// The microphone hears; until then talking is lost.
     hears: bool,
+    /// It sends nothing but silence.
+    muted: bool,
     text: text_editor::Content<cosmic::Renderer>,
     shortcut: Option<Shortcut>,
     recording: Option<Recording>,
@@ -318,10 +320,12 @@ impl Window {
                 self.trying = Trying::Listening;
                 self.levels = meter::Levels::default();
                 self.hears = false;
+                self.muted = false;
                 self.note = None;
                 self.show_text("");
             }
             Event::Hearing => self.hears = true,
+            Event::Muted(muted) => self.muted = muted,
             Event::Level(l) if self.trying == Trying::Listening => self.levels.push(l),
             Event::Live(t) if self.trying == Trying::Listening => self.show_text(&t),
             Event::Kept(t) => {
@@ -370,6 +374,7 @@ impl Application for Window {
             trying: Trying::No,
             levels: meter::Levels::default(),
             hears: false,
+            muted: false,
             text: text_editor::Content::new(),
             shortcut: None,
             recording: None,

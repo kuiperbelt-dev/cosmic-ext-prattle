@@ -808,6 +808,11 @@ impl Service {
                 }
                 self.out.tell(Event::Level(l))
             }
+            Heard::Muted(muted) => {
+                if self.now.as_ref().is_some_and(|d| d.stopped.is_none()) {
+                    self.out.tell(Event::Muted(muted));
+                }
+            }
             Heard::Live(text) => {
                 if let Some(d) = &mut self.now {
                     d.spoke = Some(Instant::now());

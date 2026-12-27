@@ -34,6 +34,7 @@ try-hint = Press Talk, or hold { $key }, and say something.
 try-hint-tap = Press Talk, or tap { $key }, and say something.
 try-hint-no-key = Press Talk and say something.
 listening = Listening…
+muted = No sound. Is the microphone muted?
 latched = Tap { $key } to stop
 latched-any = Tap the shortcut again to stop
 ending = Stops at 30 minutes
