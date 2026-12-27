@@ -82,6 +82,7 @@ trouble-silent = The microphone is silent. Is it muted?
 trouble-password = Dictation is off in password fields
 trouble-no-field = No text field. The text is kept in Prattle.
 trouble-models = The speech models did not load
+trouble-no-speech = No speech heard.
 trouble-discarded = Discarded. The text is kept in Prattle.
 trouble-failed = That didn't work. Try once more.
 trouble-save = The settings were not saved: { $why }

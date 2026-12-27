@@ -104,6 +104,7 @@ pub fn trouble(t: Trouble) -> String {
         Trouble::NoField => fl!("trouble-no-field"),
         Trouble::ModelsFailed => fl!("trouble-models"),
         Trouble::Discarded => fl!("trouble-discarded"),
+        Trouble::NoSpeech => fl!("trouble-no-speech"),
     }
 }
 

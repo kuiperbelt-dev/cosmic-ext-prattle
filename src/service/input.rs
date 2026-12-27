@@ -164,17 +164,22 @@ fn follow(first: &str, then: &str) -> String {
 /// What becomes of the text at the end of a dictation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum End {
-    /// It goes to the window's box, or there is none.
+    /// It goes to the window's box.
     Window,
+    /// Nothing was said.
+    Nothing,
     /// It is kept, not put into any app.
     Discarded,
     /// It goes into the app, if there is a place for it.
     App,
 }
 
-fn end(discard: bool, here: bool, text: &str) -> End {
+/// `went_in`: some of the dictation is in the app already.
+fn end(discard: bool, here: bool, text: &str, went_in: bool) -> End {
     if discard && !text.is_empty() {
         End::Discarded
+    } else if !discard && text.is_empty() && !went_in {
+        End::Nothing
     } else if here || discard || text.is_empty() {
         End::Window
     } else {
@@ -321,6 +326,8 @@ struct Dictation {
     warned: bool,
     /// Whole sentences that are not in the app yet; for the window, all of them.
     waiting: String,
+    /// A piece of it is in the app.
+    went_in: bool,
     /// The character in front of the cursor at the start.
     first_after: Option<char>,
     /// The last character this dictation put into the app.
@@ -689,6 +696,7 @@ impl Service {
             listened: None,
             warned: false,
             waiting: String::new(),
+            went_in: false,
             first_after: self.w.field.before_cursor,
             wrote,
             started_in: focused,
@@ -876,6 +884,7 @@ impl Service {
         }
         if let Some(d) = self.now.as_mut().filter(|_| done) {
             d.wrote = text.chars().next_back();
+            d.went_in = true;
             d.waiting.clear();
             d.shown = false;
         }
@@ -947,12 +956,19 @@ impl Service {
         self.release()?;
         self.roundtrip()?;
         let Some(d) = &self.now else { return Ok(()) };
-        let (here, into_field, discard) = (d.here, d.into_field, d.discard);
+        let (here, into_field, discard, went_in) = (d.here, d.into_field, d.discard, d.went_in);
         let text = follow(&d.waiting, text);
         let same = focus::focused() == d.started_in;
         let ms = d.stopped.map_or(0, |t| t.elapsed().as_millis() as u32);
-        match end(discard, here, &text) {
+        match end(discard, here, &text, went_in) {
             End::App => {}
+            End::Nothing => {
+                self.clear_live()?;
+                self.now = None;
+                self.out.tell(Event::Final { text, ms, here });
+                self.out.tell(Event::Trouble(Trouble::NoSpeech));
+                return Ok(());
+            }
             End::Window => {
                 self.clear_live()?;
                 self.now = None;
@@ -1089,13 +1105,15 @@ mod tests {
     }
 
     #[test]
-    fn a_discarded_text_is_kept_and_goes_nowhere_else() {
-        assert_eq!(end(true, false, "See you Saturday."), End::Discarded);
-        assert_eq!(end(true, true, "See you Saturday."), End::Discarded);
-        assert_eq!(end(false, false, "See you Saturday."), End::App);
-        assert_eq!(end(false, true, "See you Saturday."), End::Window);
-        assert_eq!(end(false, false, ""), End::Window);
-        assert_eq!(end(true, false, ""), End::Window, "nothing to keep");
+    fn a_discarded_text_is_kept_and_nothing_said_is_told() {
+        assert_eq!(end(true, false, "See you Saturday.", false), End::Discarded);
+        assert_eq!(end(true, true, "See you Saturday.", false), End::Discarded);
+        assert_eq!(end(false, false, "See you Saturday.", false), End::App);
+        assert_eq!(end(false, true, "See you Saturday.", false), End::Window);
+        assert_eq!(end(false, false, "", false), End::Nothing);
+        assert_eq!(end(false, true, "", false), End::Nothing);
+        assert_eq!(end(false, false, "", true), End::Window, "it went in while talking");
+        assert_eq!(end(true, false, "", false), End::Window, "discarded: nothing to say");
     }
 
     #[test]
@@ -1139,6 +1157,7 @@ mod tests {
             listened: None,
             warned: false,
             waiting: String::new(),
+            went_in: false,
             first_after: None,
             wrote: None,
             started_in: Focused::default(),

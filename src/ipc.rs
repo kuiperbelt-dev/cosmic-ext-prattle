@@ -95,6 +95,8 @@ pub enum Trouble {
     /// There is nowhere to put the text; it is kept for the window.
     NoField,
     ModelsFailed,
+    /// The dictation ended without a word.
+    NoSpeech,
     /// The user discarded the dictation; the text is kept.
     Discarded,
     /// The process with the models ended or hung.
