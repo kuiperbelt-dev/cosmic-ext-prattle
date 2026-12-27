@@ -323,6 +323,12 @@ fn words(w: &Window) -> Element<'_, Message> {
                 .width(Length::Fill),
         )
         .push(
+            widget::text_input(fl!("words-heard"), w.typed_heard.as_str())
+                .on_input(Message::TypedHeard)
+                .on_submit(|_| Message::AddWord)
+                .width(Length::Fill),
+        )
+        .push(
             widget::button::suggested(fl!("words-add-button"))
                 .on_press_maybe((!w.typed.trim().is_empty()).then_some(Message::AddWord)),
         );
@@ -331,10 +337,13 @@ fn words(w: &Window) -> Element<'_, Message> {
         list = list.add(text::body(fl!("words-none")));
     }
     for (i, word) in w.config.words.iter().enumerate() {
-        list = list.add(settings::item(
-            word.as_str(),
-            widget::button::icon(widget::icon::from_name("edit-delete-symbolic")).on_press(Message::RemoveWord(i)),
-        ));
+        let remove =
+            widget::button::icon(widget::icon::from_name("edit-delete-symbolic")).on_press(Message::RemoveWord(i));
+        let mut item = settings::item::builder(word.as_str());
+        if let Some(heard) = w.config.heard_as.get(word) {
+            item = item.description(fl!("words-also", heard = heard.as_str()));
+        }
+        list = list.add(item.control(remove));
     }
     widget::Column::new()
         .spacing(space.space_m)

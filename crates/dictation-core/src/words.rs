@@ -2,8 +2,10 @@
 //! 1. Same letters, other spacing or capitals ("helix screen"): fixed unless the result is also an ordinary word.
 //! 2. Nearly the same sound, heard as something the dictionary does not know ("moonreaker"): fixed.
 //! 3. Nearly the same sound, heard as ordinary words ("clipper"): fixed only when another listed word is in the sentence.
+//!
+//! What the user says a word is heard as ("clipper" for Klipper) is always fixed.
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     ffi::{CStr, CString, c_char, c_int, c_void},
     path::Path,
 };
@@ -24,6 +26,8 @@ unsafe extern "C" {
 /// espeak keeps global state, so there is one `Words` per process and it stays on one thread.
 pub struct Words {
     list: Vec<(String, Vec<char>)>,
+    /// What is heard in place of a listed word, without spaces, and that word's place in `list`.
+    also: Vec<(String, usize)>,
     dict: HashSet<String>,
     heard: HashMap<String, Vec<char>>,
 }
@@ -138,13 +142,24 @@ impl Words {
         }
         Words {
             list: vec![],
+            also: vec![],
             dict,
             heard: HashMap::new(),
         }
     }
-    /// Takes a new list. Blank entries are skipped.
-    pub fn set(&mut self, words: &[String]) {
+    /// Takes a new list. Blank entries are skipped. `heard_as`: for some words, what is heard in their place, with commas
+    /// between several.
+    pub fn set(&mut self, words: &[String], heard_as: &BTreeMap<String, String>) {
         let wanted: Vec<&str> = words.iter().map(|w| w.trim()).filter(|w| !w.is_empty()).collect();
+        self.also = wanted
+            .iter()
+            .enumerate()
+            .flat_map(|(i, w)| {
+                let heard = heard_as.get(*w).map_or("", String::as_str);
+                heard.split(',').map(move |h| (letters(h.trim()), i))
+            })
+            .filter(|h| !h.0.is_empty())
+            .collect();
         if self.list.iter().map(|w| w.0.as_str()).eq(wanted.iter().copied()) {
             return;
         }
@@ -213,6 +228,19 @@ impl Words {
                     .filter(|c| c.is_ascii_alphabetic())
                     .collect::<String>()
                     .to_lowercase();
+                if let Some(&(_, word)) = self.also.iter().find(|h| h.0 == flat) {
+                    // The user said so: before every guess.
+                    hits.push(Hit {
+                        rank: -1.0,
+                        first: i,
+                        count,
+                        from,
+                        to,
+                        word,
+                        ordinary: false,
+                    });
+                    continue;
+                }
                 if let Some(word) = self.list.iter().position(|w| letters(&w.0) == flat) {
                     let ordinary = count == 1 && self.dict.contains(&flat);
                     hits.push(Hit {
@@ -317,16 +345,20 @@ mod tests {
     #[test]
     fn names_are_fixed_and_ordinary_text_is_left_alone() {
         let list = |w: &[&str]| w.iter().map(|w| w.to_string()).collect::<Vec<_>>();
+        let none = Default::default();
         let mut w = Words::new();
-        w.set(&list(&[
-            "HelixScreen",
-            "Klipper",
-            "KlipperScreen",
-            " ",
-            "Moonraker",
-            "Voron",
-            "PID",
-        ]));
+        w.set(
+            &list(&[
+                "HelixScreen",
+                "Klipper",
+                "KlipperScreen",
+                " ",
+                "Moonraker",
+                "Voron",
+                "PID",
+            ]),
+            &none,
+        );
         for (said, want) in [
             (
                 "Helix screen talks to Clipper through Moonraker. So if the Voron's nozzle won't hold 245 degrees, check the PID tuning in the printer.cfg.",
@@ -359,12 +391,12 @@ mod tests {
         ] {
             assert_eq!(w.fix(said).0, want)
         }
-        w.set(&list(&["Home Assistant", "K-Touch", "RP2040"]));
+        w.set(&list(&["Home Assistant", "K-Touch", "RP2040"]), &none);
         assert_eq!(w.fix("I use home assistant.").0, "I use Home Assistant.");
         assert_eq!(w.fix("The rp is fine.").0, "The rp is fine.");
-        w.set(&list(&["Kalico"]));
+        w.set(&list(&["Kalico"]), &none);
         assert_eq!(w.fix("Helix screen runs kaliko.").0, "Helix screen runs Kalico.");
-        w.set(&list(&["Prattle"]));
+        w.set(&list(&["Prattle"]), &none);
         for (said, want) in [
             ("How's Pradle working right now?", "How's Prattle working right now?"),
             (
@@ -375,7 +407,19 @@ mod tests {
         ] {
             assert_eq!(w.fix(said).0, want)
         }
-        w.set(&[]);
+        // What the user says it hears always changes, alone in its sentence and as two words.
+        let heard = [("Klipper", "clipper, clippers"), ("KuiperBelt", "cooper belt")]
+            .map(|(w, h)| (w.to_string(), h.to_string()))
+            .into();
+        w.set(&list(&["Klipper", "KuiperBelt"]), &heard);
+        assert_eq!(
+            w.fix("The clipper is up. We saw the Cooper Belt. The copper pipe held.")
+                .0,
+            "The Klipper is up. We saw the KuiperBelt. The copper pipe held."
+        );
+        w.set(&list(&["Klipper", "KuiperBelt"]), &none);
+        assert_eq!(w.fix("The clipper is up.").0, "The clipper is up.");
+        w.set(&[], &none);
         assert_eq!(w.fix("Helix screen runs kaliko.").0, "Helix screen runs kaliko.");
     }
 }

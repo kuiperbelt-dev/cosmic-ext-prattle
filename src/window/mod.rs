@@ -19,7 +19,7 @@ use cosmic::widget::{self, ContextDrawer, about::About, text_editor};
 use cosmic::{Application, ApplicationExt, Element};
 use dictation_core::download;
 
-use crate::config::{Config, add_words, folders};
+use crate::config::{Config, folders};
 use crate::ipc::{self, Event, Request, State, Trouble};
 use crate::keys::{self, Setup, Shortcut};
 use crate::mic::{self, Microphone};
@@ -83,6 +83,7 @@ pub enum Message {
     Gpu(bool),
     Page(Page),
     Typed(String),
+    TypedHeard(String),
     AddWord,
     RemoveWord(usize),
     Download,
@@ -164,6 +165,7 @@ pub struct Window {
     recording: Option<Recording>,
     microphones: Vec<Microphone>,
     typed: String,
+    typed_heard: String,
     /// Texts that went nowhere, newest first, and the one copied last.
     kept: Vec<String>,
     copied: Option<usize>,
@@ -373,6 +375,7 @@ impl Application for Window {
             recording: None,
             microphones: vec![],
             typed: String::new(),
+            typed_heard: String::new(),
             kept: vec![],
             copied: None,
             download: Download::default(),
@@ -519,15 +522,16 @@ impl Application for Window {
             Message::Gpu(on) => self.change(|c| c.use_gpu = on),
             Message::Page(p) => self.page = p,
             Message::Typed(t) => self.typed = t,
+            Message::TypedHeard(t) => self.typed_heard = t,
             Message::AddWord => {
-                let typed = std::mem::take(&mut self.typed);
-                self.change(|c| add_words(&mut c.words, &typed));
-            }
-            Message::RemoveWord(i) => self.change(|c| {
-                if i < c.words.len() {
-                    c.words.remove(i);
+                if self.typed.trim().is_empty() {
+                    return Task::none();
                 }
-            }),
+                let typed = std::mem::take(&mut self.typed);
+                let heard = std::mem::take(&mut self.typed_heard);
+                self.change(|c| c.add_word(&typed, &heard));
+            }
+            Message::RemoveWord(i) => self.change(|c| c.remove_word(i)),
             Message::Download => return self.download.start(false),
             Message::Repair => {
                 // The service that could not load them ends; a new one starts when the files are right.

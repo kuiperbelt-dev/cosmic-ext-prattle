@@ -492,7 +492,7 @@ fn listen<M: Models>(
     e.wake();
     let mut processor = e.processor();
     let words = words.get_or_insert_with(Words::new);
-    words.set(&config.words);
+    words.set(&config.words, &config.heard_as);
     let mut last = String::new();
     let mut on_cpu = false;
     // The GPU was slow, not broken: it gets the live text again after a piece. Each time it is slow again, it waits

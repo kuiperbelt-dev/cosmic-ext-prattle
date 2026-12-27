@@ -2,6 +2,7 @@
 
 use cosmic::cosmic_config::{self, CosmicConfigEntry, cosmic_config_derive::CosmicConfigEntry};
 use dictation_core::engine::Folders;
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 #[derive(Debug, Clone, PartialEq, Eq, CosmicConfigEntry, serde::Serialize, serde::Deserialize)]
@@ -13,6 +14,8 @@ pub struct Config {
     pub microphone: String,
     /// Names and terms written the user's way.
     pub words: Vec<String>,
+    /// For some of them, what is heard in their place, with commas between several.
+    pub heard_as: BTreeMap<String, String>,
     /// "comma" and "period" said aloud become marks.
     pub spoken_marks: bool,
     pub use_gpu: bool,
@@ -28,6 +31,7 @@ impl Default for Config {
             enabled: false,
             microphone: String::new(),
             words: vec![],
+            heard_as: BTreeMap::new(),
             spoken_marks: true,
             use_gpu: true,
             tap_latches: true,
@@ -59,6 +63,36 @@ pub fn add_words(list: &mut Vec<String>, typed: &str) {
     list.sort_by_key(|w| w.to_lowercase());
 }
 
+impl Config {
+    /// `add_words`, and `heard` as what is heard in place of the one word typed. A word that is there already gets it
+    /// added.
+    pub fn add_word(&mut self, typed: &str, heard: &str) {
+        add_words(&mut self.words, typed);
+        let word = typed.trim();
+        if !self.words.iter().any(|w| w == word) {
+            return;
+        }
+        let mut all: Vec<String> = self
+            .heard_as
+            .get(word)
+            .map_or("", String::as_str)
+            .split(", ")
+            .map(str::to_string)
+            .collect();
+        add_words(&mut all, heard);
+        all.retain(|h| !h.is_empty());
+        if !all.is_empty() {
+            self.heard_as.insert(word.to_string(), all.join(", "));
+        }
+    }
+    pub fn remove_word(&mut self, i: usize) {
+        if i < self.words.len() {
+            let word = self.words.remove(i);
+            self.heard_as.remove(&word);
+        }
+    }
+}
+
 fn base(var: &str, fallback: &str) -> PathBuf {
     std::env::var_os(var)
         .map(PathBuf::from)
@@ -77,6 +111,23 @@ pub fn folders() -> Folders {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_a_word_is_heard_as_goes_with_it() {
+        let mut c = Config::default();
+        c.add_word("Klipper", " clipper ");
+        c.add_word("Klipper", "cliper, clipper");
+        c.add_word("Voron", "");
+        assert_eq!(c.words, ["Klipper", "Voron"]);
+        assert_eq!(c.heard_as["Klipper"], "cliper, clipper");
+        assert!(!c.heard_as.contains_key("Voron"));
+        // Several words typed at once: it cannot be told which one is meant.
+        c.add_word("AFC, Kalico", "calico");
+        assert_eq!(c.words.len(), 4);
+        assert_eq!(c.heard_as.len(), 1);
+        c.remove_word(c.words.iter().position(|w| w == "Klipper").unwrap());
+        assert!(c.heard_as.is_empty());
+    }
 
     #[test]
     fn words_are_added_once_and_sorted() {
