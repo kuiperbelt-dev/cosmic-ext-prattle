@@ -64,6 +64,7 @@
     <release version="0.2.3" date="2026-12-26">
       <description>
         <p>In a wide window, About opens beside the settings. About has a link to send feedback.</p>
+        <p>The bubble has Stop and Discard, and discarded text can be had back. Prattle says when it cannot hear you, and no longer takes a shortcut by itself.</p>
       </description>
     </release>
     <release version="0.2.2" date="2026-12-26">
