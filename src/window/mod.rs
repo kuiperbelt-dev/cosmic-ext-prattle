@@ -642,12 +642,14 @@ impl Application for Window {
             }
             Message::UndoKey => {
                 // In a field with text in it, Ctrl+Z is the field's.
-                if self.page == Page::Words && self.typed.is_empty() && self.typed_heard.is_empty() {
-                    if let Some(r) = self.removed.iter_mut().rev().find_map(Option::take) {
-                        self.change(|c| c.restore_word(r));
-                        // The toast would still say that it is deleted.
-                        self.toasts = widget::Toasts::new(Message::CloseToast);
-                    }
+                if self.page == Page::Words
+                    && self.typed.is_empty()
+                    && self.typed_heard.is_empty()
+                    && let Some(r) = self.removed.iter_mut().rev().find_map(Option::take)
+                {
+                    self.change(|c| c.restore_word(r));
+                    // The toast would still say that it is deleted.
+                    self.toasts = widget::Toasts::new(Message::CloseToast);
                 }
             }
             Message::CloseToast(id) => self.toasts.remove(id),
