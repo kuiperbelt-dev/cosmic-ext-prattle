@@ -55,6 +55,8 @@ const PATIENCE: Duration = Duration::from_secs(30);
 const UNWRITTEN: Duration = Duration::from_secs(90);
 /// How often to try for the input method slot while another program has it.
 const RETRY: Duration = Duration::from_secs(5);
+/// What a field says within this time of getting text is its answer to that.
+const ECHO: Duration = Duration::from_millis(500);
 /// How long a text field gets to come back before its text counts as undeliverable.
 const FIELD_BACK: Duration = Duration::from_millis(500);
 
@@ -120,10 +122,16 @@ struct Field {
 }
 
 impl Field {
-    /// The text as this field should get it. A line break in a terminal runs a command or sends a message, and
-    /// terminals do not report their text. `before`: the character in front of the cursor.
-    fn fit(&self, text: &str, before: Option<char>) -> String {
-        let text = if self.active && self.reports_text {
+    /// Whether line breaks may go in. In a terminal one runs a command or sends a message. An app that does not report
+    /// its text may be a terminal, unless it is one of COSMIC's toolkit, whose text fields never do.
+    fn takes_lines(&self, app: &str, terminal: bool) -> bool {
+        self.active && !terminal && (self.reports_text || focus::is_cosmic(app))
+    }
+
+    /// The text as this field should get it. `before`: the character in front of the cursor. `lines`: see
+    /// `takes_lines`.
+    fn fit(&self, text: &str, before: Option<char>, lines: bool) -> String {
+        let text = if lines {
             text.to_string()
         } else {
             text.split_whitespace().collect::<Vec<_>>().join(" ")
@@ -141,6 +149,11 @@ fn spaced(before: Option<char>, text: &str) -> String {
         }
         _ => text.to_string(),
     }
+}
+
+/// The character the last dictation left in front of the cursor, if it is still there.
+fn follows(last: Option<&(Focused, char)>, focused: &Focused, touched: bool) -> Option<char> {
+    last.filter(|(window, _)| !touched && window == focused).map(|l| l.1)
 }
 
 /// Two parts of what was said, one after the other.
@@ -182,6 +195,10 @@ struct Wayland {
     mapped: bool,
     hold: Hold,
     let_go: bool,
+    /// When text was last put into a field, and whether the field has said anything since that a user's typing, a
+    /// moved cursor or another field would make it say.
+    committed: Option<Instant>,
+    touched: bool,
 }
 
 impl Dispatch<wl_registry::WlRegistry, ()> for Wayland {
@@ -227,6 +244,7 @@ impl Dispatch<ZwpInputMethodV2, ()> for Wayland {
                     || matches!(purpose, WEnum::Value(ContentPurpose::Password | ContentPurpose::Pin));
             }
             im::Event::Done => {
+                s.touched |= s.committed.is_none_or(|t| t.elapsed() > ECHO);
                 s.serial += 1;
                 s.field = s.said.clone();
             }
@@ -371,6 +389,8 @@ pub struct Service {
     now: Option<Dictation>,
     /// Text for other programs that waits for a text field.
     inserts: VecDeque<(String, UnixStream, Instant)>,
+    /// The window the last dictation went into, and its last character.
+    last: Option<(Focused, char)>,
     state: State,
     /// The window has the focus.
     window_focused: bool,
@@ -404,6 +424,7 @@ impl Service {
             retry: None,
             now: None,
             inserts: VecDeque::new(),
+            last: None,
             state: State::default(),
             window_focused: false,
             config,
@@ -632,6 +653,13 @@ impl Service {
             self.grab = Some(method.grab_keyboard(&self.queue.handle(), ()));
         }
         let focused = focus::focused();
+        // A field that does not report its text still has the last dictation's end in front of the cursor.
+        let wrote = if self.w.field.reports_text || !focus::is_cosmic(&focused.app) || target::takes_keys(&focused.app)
+        {
+            None
+        } else {
+            follows(self.last.as_ref(), &focused, self.w.touched)
+        };
         log(format!(
             "listening ({})",
             if here {
@@ -662,7 +690,7 @@ impl Service {
             warned: false,
             waiting: String::new(),
             first_after: self.w.field.before_cursor,
-            wrote: None,
+            wrote,
             started_in: focused,
         });
         self.out.tell(Event::Listening { here });
@@ -735,6 +763,11 @@ impl Service {
             self.roundtrip()?;
         }
         Ok(())
+    }
+
+    fn wrote_to(&mut self, window: Focused, text: &str) {
+        self.last = text.chars().next_back().map(|c| (window, c));
+        (self.w.committed, self.w.touched) = (Some(Instant::now()), false);
     }
 
     /// Puts text into the focused field, which must be there. True when it still was afterwards.
@@ -827,11 +860,15 @@ impl Service {
         if way == Way::Nowhere {
             return Ok(());
         }
-        let text = self.w.field.fit(&d.waiting, d.before(&self.w.field));
+        let lines = self.w.field.takes_lines(&focused.app, target::takes_keys(&focused.app));
+        let text = self.w.field.fit(&d.waiting, d.before(&self.w.field), lines);
         let done = match way {
             Way::Field => self.commit(&text)?,
             _ => self.type_keys(&text)?,
         };
+        if done && way == Way::Field {
+            self.wrote_to(focused, &text);
+        }
         if let Some(d) = self.now.as_mut().filter(|_| done) {
             d.wrote = text.chars().next_back();
             d.waiting.clear();
@@ -948,11 +985,16 @@ impl Service {
             Some(d) => target::way(d.moment(&self.w.field, &focused), || target::takes_keys(&focused.app)),
             None => Way::Nowhere,
         };
+        let lines = self.w.field.takes_lines(&focused.app, target::takes_keys(&focused.app));
+        let fitted = self.w.field.fit(&text, before, lines);
         let done = match way {
-            Way::Field => self.commit(&self.w.field.fit(&text, before))?,
-            Way::Keys => self.type_keys(&self.w.field.fit(&text, before))?,
+            Way::Field => self.commit(&fitted)?,
+            Way::Keys => self.type_keys(&fitted)?,
             Way::Nowhere => false,
         };
+        if done && way == Way::Field {
+            self.wrote_to(focused, &fitted);
+        }
         self.now = None;
         self.out.tell(Event::Final {
             text: text.clone(),
@@ -997,21 +1039,40 @@ mod tests {
             reports_text,
             ..Field::default()
         };
-        assert_eq!(field(true).fit("Two\nlines", Some('.')), " Two\nlines");
-        assert_eq!(field(true).fit("Next", Some(' ')), "Next");
-        assert_eq!(field(true).fit("Next", Some('(')), "Next");
+        assert_eq!(field(true).fit("Two\nlines", Some('.'), true), " Two\nlines");
+        assert_eq!(field(true).fit("Next", Some(' '), true), "Next");
+        assert_eq!(field(true).fit("Next", Some('('), true), "Next");
         assert_eq!(
-            field(true).fit("\n\nNew", Some('.')),
+            field(true).fit("\n\nNew", Some('.'), true),
             "\n\nNew",
             "no space before a line break"
         );
-        assert_eq!(
-            field(false).fit("rm -r\nall", None),
-            "rm -r all",
-            "no line break into a terminal"
+        assert_eq!(field(false).fit("rm -r\nall", None, false), "rm -r all");
+        assert_eq!(field(true).fit("", Some('.'), true), "");
+
+        let editor = "com.system76.CosmicEdit";
+        assert!(
+            field(false).takes_lines(editor, false),
+            "reports nothing, but is no terminal"
         );
-        assert_eq!(field(true).fit("", Some('.')), "");
-        assert_eq!(Field::default().fit("a\nb", None), "a b", "typed as keys");
+        assert!(!field(false).takes_lines("com.system76.CosmicTerm", true));
+        assert!(!field(true).takes_lines("org.example.Term", true));
+        assert!(field(true).takes_lines("org.gnome.gedit", false));
+        assert!(
+            !field(false).takes_lines("org.example.Unknown", false),
+            "it may be a terminal"
+        );
+        assert!(!field(false).takes_lines("", false));
+        assert!(!Field::default().takes_lines(editor, false), "typed as keys");
+    }
+
+    #[test]
+    fn the_next_dictation_follows_the_last_one_until_the_field_changes() {
+        let here = Focused::default();
+        let last = (here.clone(), '.');
+        assert_eq!(follows(Some(&last), &here, false), Some('.'));
+        assert_eq!(follows(Some(&last), &here, true), None, "typed, or the cursor moved");
+        assert_eq!(follows(None, &here, false), None);
     }
 
     #[test]

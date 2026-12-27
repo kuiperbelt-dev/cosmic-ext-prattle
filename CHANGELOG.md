@@ -11,6 +11,8 @@
 - With no text field to type into, nothing is typed as key presses any more, except in terminals. The bubble says
   "No text field", and the text is kept in the Prattle window.
 - A window that comes to the front while you dictate gets no text. It is kept.
+- "New line" and "new paragraph" work in COSMIC Text Editor and other COSMIC apps.
+- A second dictation in those apps starts with a space after the first.
 - The bubble has Stop and Discard in place of its close button.
 - Discarded text and text with nowhere to go show under "Kept text" in the window, with Copy, until Prattle stops.
 
