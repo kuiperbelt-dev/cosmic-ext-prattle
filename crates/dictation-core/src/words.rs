@@ -15,7 +15,9 @@ const NEAR: f32 = 0.2;
 const NEAR_UNKNOWN: f32 = 0.3;
 /// Share of letters that may differ in a word the dictionary does not know: espeak can guess its vowels wrong.
 const NEAR_SPELLED: f32 = 0.15;
-const DICTIONARY: &str = "/usr/share/dict/american-english";
+/// English word lists, the first that is there counts. Fedora has only `words`, with American and British spellings;
+/// on Debian that name leads to whichever list was chosen, so the American one comes first.
+const DICTIONARIES: [&str; 2] = ["/usr/share/dict/american-english", "/usr/share/dict/words"];
 
 unsafe extern "C" {
     fn espeak_Initialize(output: c_int, buflength: c_int, path: *const c_char, options: c_int) -> c_int;
@@ -53,6 +55,18 @@ fn letters(name: &str) -> String {
     } else {
         name.to_lowercase()
     }
+}
+
+/// The words of the first list with any, lowercased.
+fn word_list(paths: &[&Path]) -> HashSet<String> {
+    paths
+        .iter()
+        .filter_map(|p| std::fs::read_to_string(p).ok())
+        .find(|text| !text.is_empty())
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_lowercase)
+        .collect()
 }
 
 /// The word with a short vowel: "pradle" sounds like "cradle", "praddle" like "saddle". The speech model cannot know
@@ -132,13 +146,11 @@ impl Words {
         if !ok {
             crate::log("espeak did not start; words are matched by spelling only")
         }
-        let dict: HashSet<String> = std::fs::read_to_string(Path::new(DICTIONARY))
-            .unwrap_or_default()
-            .lines()
-            .map(str::to_lowercase)
-            .collect();
+        let dict = word_list(&DICTIONARIES.map(Path::new));
         if dict.is_empty() {
-            crate::log("no English word list (package wamerican); listed words change only when another one is near")
+            crate::log(
+                "no English word list (package wamerican or words); listed words change only when another one is near",
+            )
         }
         Words {
             list: vec![],
@@ -339,6 +351,24 @@ mod tests {
         assert_eq!(doubled("prattle"), None);
         assert_eq!(doubled("klipp"), None);
         assert_eq!(doubled("a"), None);
+    }
+
+    #[test]
+    fn the_american_list_wins_and_the_mixed_one_stands_in() {
+        let dir = std::env::temp_dir().join(format!("word-lists-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (american, mixed, missing) = (dir.join("american-english"), dir.join("words"), dir.join("none"));
+        std::fs::write(&american, "Color\n").unwrap();
+        std::fs::write(&mixed, "color\ncolour\n").unwrap();
+        let of = |paths: &[&Path]| {
+            let mut words: Vec<String> = word_list(paths).into_iter().collect();
+            words.sort();
+            words
+        };
+        assert_eq!(of(&[&american, &mixed]), ["color"]);
+        assert_eq!(of(&[&missing, &mixed]), ["color", "colour"]);
+        assert!(of(&[&missing, &missing]).is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// One test: espeak has global state and cargo runs tests on several threads.
