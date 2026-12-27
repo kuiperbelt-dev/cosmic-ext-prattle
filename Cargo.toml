@@ -5,13 +5,14 @@ edition = "2024"
 rust-version = "1.89"
 license = "GPL-3.0-or-later"
 description = "Voice typing for the COSMIC desktop"
-repository = "https://github.com/prestonbrown/cosmic-ext-prattle"
+repository = "https://github.com/kuiperbelt-dev/cosmic-ext-prattle"
 
 [workspace]
 members = [".", "crates/dictation-core", "crates/cosmic-shortcuts"]
 resolver = "3"
 
 [dependencies]
+cosmic-ext-new-id = { path = "vendor/cosmic-ext-parts/new-id" }
 cosmic-protocols = { git = "https://github.com/pop-os/cosmic-protocols", default-features = false, features = ["client"] }
 cosmic-shortcuts = { path = "crates/cosmic-shortcuts" }
 dictation-core = { path = "crates/dictation-core" }

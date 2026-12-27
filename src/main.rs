@@ -12,6 +12,7 @@
 #[macro_use]
 #[path = "../crates/dictation-core/src/say.rs"]
 mod say;
+mod carried;
 mod config;
 mod fl;
 mod ipc;
@@ -27,7 +28,7 @@ use std::process::{Command, Stdio};
 
 /// The display name, in one place beside the .desktop and metainfo files.
 pub const NAME: &str = "Prattle";
-pub const APP_ID: &str = "io.github.prestonbrown.cosmic_ext_prattle";
+pub const APP_ID: &str = "dev.kuiperbelt.Prattle";
 pub const BINARY: &str = env!("CARGO_PKG_NAME");
 
 const USAGE: &str = "usage: cosmic-ext-prattle [serve | start | quit | keys install|remove|status | --version]";
@@ -72,6 +73,10 @@ fn main() {
         .map(|a| a.to_string_lossy().into_owned())
         .collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    if !carried::take_over(&args) {
+        log("starting at login is switched off");
+        return;
+    }
     let result: Result<(), Box<dyn std::error::Error>> = match args.as_slice() {
         ["serve"] if !processor_fits() => Err("this processor has no AVX2, which the speech models need".into()),
         ["serve"] => service::serve(),

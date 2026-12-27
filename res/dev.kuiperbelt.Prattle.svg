@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
   <defs>
-    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#86a52f"/><stop offset="1" stop-color="#33470f"/></linearGradient>
-    <radialGradient id="glow" cx="64" cy="56" r="56" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#e9fba0" stop-opacity=".3"/><stop offset="1" stop-color="#e9fba0" stop-opacity="0"/></radialGradient>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#74a22f"/><stop offset="1" stop-color="#2d4810"/></linearGradient>
+    <radialGradient id="glow" cx="64" cy="56" r="56" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#d7fba0" stop-opacity=".3"/><stop offset="1" stop-color="#d7fba0" stop-opacity="0"/></radialGradient>
     <clipPath id="clip"><rect x="6" y="6" width="116" height="116" rx="28"/></clipPath>
   </defs>
   <rect x="6" y="6" width="116" height="116" rx="28" fill="url(#tile)"/>
@@ -9,13 +9,13 @@
     <rect x="6" y="6" width="116" height="116" fill="url(#glow)"/>
     <ellipse cx="64" cy="64" rx="66" ry="25" transform="rotate(-24 64 64)" fill="none" stroke="#f4f7fd" stroke-opacity=".3" stroke-width="2.5"/>
   </g>
-  <circle cx="26.5" cy="99.2" r="5.5" fill="#e9fba0"/>
+  <circle cx="26.5" cy="99.2" r="5.5" fill="#d7fba0"/>
   <path d="M37 60V64A27 27 0 0 0 91 64V60" fill="none" stroke="#16213f" stroke-width="7" stroke-linecap="round"/>
   <path d="M64 91V104M49 105H79" stroke="#16213f" stroke-width="7" stroke-linecap="round"/>
   <rect x="46" y="21" width="36" height="58" rx="18" fill="#16213f"/>
   <rect x="51" y="26" width="26" height="48" rx="13" fill="#f4f7fd"/>
   <path d="M51 58H77V61A13 13 0 0 1 51 61Z" fill="#c3cee6"/>
   <path d="M51 41H60M51 49H60" stroke="#16213f" stroke-width="3.5" stroke-linecap="round"/>
-  <path d="M24 48V72M104 48V72" stroke="#e9fba0" stroke-width="5.5" stroke-linecap="round"/>
-  <path d="M13.5 55V65M114.5 55V65" stroke="#e9fba0" stroke-width="5" stroke-linecap="round" opacity=".75"/>
+  <path d="M24 48V72M104 48V72" stroke="#d7fba0" stroke-width="5.5" stroke-linecap="round"/>
+  <path d="M13.5 55V65M114.5 55V65" stroke="#d7fba0" stroke-width="5" stroke-linecap="round" opacity=".75"/>
 </svg>

@@ -55,8 +55,6 @@ Prattle itself is GPL-3.0-or-later. The icons in `res/` were drawn for Prattle. 
 | core_maths | 0.1.1 | MIT | [9ebf8c4cc0b7](#text-9ebf8c4cc0b7) |
 | cosmic-client-toolkit | 0.2.0 | MIT | - |
 | cosmic-config | 1.0.0 | MPL-2.0 (from license text) | [4b89d4518bd1](#text-4b89d4518bd1) |
-| cosmic-config | 1.0.0 | MPL-2.0 (from license text) | [4b89d4518bd1](#text-4b89d4518bd1) |
-| cosmic-config-derive | 1.0.0 | MPL-2.0 (from license text) | [4b89d4518bd1](#text-4b89d4518bd1) |
 | cosmic-config-derive | 1.0.0 | MPL-2.0 (from license text) | [4b89d4518bd1](#text-4b89d4518bd1) |
 | cosmic-freedesktop-icons | 0.4.0 | MIT | [c712d144d41e](#text-c712d144d41e) |
 | cosmic-protocols | 0.2.0 | MIT | - |
@@ -153,9 +151,7 @@ Prattle itself is GPL-3.0-or-later. The icons in `res/` were drawn for Prattle. 
 | i18n-embed-impl | 0.8.4 | MIT | [a1d2bd096327](#text-a1d2bd096327) |
 | iced | 0.14.0 | MIT | [b02a8907c034](#text-b02a8907c034) |
 | iced_core | 0.14.0 | MIT | [b02a8907c034](#text-b02a8907c034) |
-| iced_core | 0.14.0 | MIT | [b02a8907c034](#text-b02a8907c034) |
 | iced_debug | 0.14.0 | MIT | [b02a8907c034](#text-b02a8907c034) |
-| iced_futures | 0.14.0 | MIT | [b02a8907c034](#text-b02a8907c034) |
 | iced_futures | 0.14.0 | MIT | [b02a8907c034](#text-b02a8907c034) |
 | iced_graphics | 0.14.0 | MIT | [b02a8907c034](#text-b02a8907c034) |
 | iced_program | 0.14.0 | MIT | [b02a8907c034](#text-b02a8907c034) |
@@ -5283,7 +5279,7 @@ DEALINGS IN THE SOFTWARE.
 <a id="text-4b89d4518bd1"></a>
 ### Text 4b89d4518bd1
 
-Used by: cosmic-config 1.0.0, cosmic-config 1.0.0, cosmic-config-derive 1.0.0, cosmic-config-derive 1.0.0, cosmic-theme 1.0.0, libcosmic 1.0.0
+Used by: cosmic-config 1.0.0, cosmic-config-derive 1.0.0, cosmic-theme 1.0.0, libcosmic 1.0.0
 
 ```text
 Mozilla Public License Version 2.0
@@ -12713,7 +12709,7 @@ THIS SOFTWARE.
 <a id="text-b02a8907c034"></a>
 ### Text b02a8907c034
 
-Used by: iced 0.14.0, iced_core 0.14.0, iced_core 0.14.0, iced_debug 0.14.0, iced_futures 0.14.0, iced_futures 0.14.0, iced_graphics 0.14.0, iced_program 0.14.0, iced_renderer 0.14.0, iced_runtime 0.14.0, iced_tiny_skia 0.14.0, iced_wgpu 0.14.0, iced_widget 0.14.2, iced_winit 0.14.0
+Used by: iced 0.14.0, iced_core 0.14.0, iced_debug 0.14.0, iced_futures 0.14.0, iced_graphics 0.14.0, iced_program 0.14.0, iced_renderer 0.14.0, iced_runtime 0.14.0, iced_tiny_skia 0.14.0, iced_wgpu 0.14.0, iced_widget 0.14.2, iced_winit 0.14.0
 
 ```text
 Copyright 2019 Héctor Ramón, Iced contributors

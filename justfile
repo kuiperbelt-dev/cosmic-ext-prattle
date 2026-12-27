@@ -1,5 +1,5 @@
 name := 'cosmic-ext-prattle'
-export APPID := 'io.github.prestonbrown.cosmic_ext_prattle'
+export APPID := 'dev.kuiperbelt.Prattle'
 
 # Runs on any x86-64 processor with AVX2 instead of only on ones like the machine that built it.
 # Named one by one: ggml leaves them all out in a package build, which sets SOURCE_DATE_EPOCH.
@@ -29,6 +29,11 @@ man-dst := base-dir / 'share' / 'man' / 'man1' / (name + '.1')
 
 icon-src := 'res' / (APPID + '.svg')
 icon-dst := base-dir / 'share' / 'icons' / 'hicolor' / 'scalable' / 'apps' / (APPID + '.svg')
+
+# The app under its earlier ID, for a dock pin that still names it.
+before := 'io.github.prestonbrown.cosmic_ext_prattle.desktop'
+before-src := 'res' / 'before' / before
+before-dst := base-dir / 'share' / 'applications' / before
 icon-symbolic-src := 'res' / (APPID + '-symbolic.svg')
 icon-symbolic-dst := base-dir / 'share' / 'icons' / 'hicolor' / 'symbolic' / 'apps' / (APPID + '-symbolic.svg')
 
@@ -60,6 +65,7 @@ fmt:
 install:
     install -Dm0755 {{bin-src}} {{bin-dst}}
     install -Dm0644 {{desktop-src}} {{desktop-dst}}
+    install -Dm0644 {{before-src}} {{before-dst}}
     install -Dm0644 {{metainfo-src}} {{metainfo-dst}}
     install -Dm0644 {{man-src}} {{man-dst}}
     install -Dm0644 {{autostart-src}} {{autostart-dst}}
@@ -67,7 +73,7 @@ install:
     install -Dm0644 {{icon-symbolic-src}} {{icon-symbolic-dst}}
 
 uninstall:
-    rm -f {{bin-dst}} {{desktop-dst}} {{metainfo-dst}} {{man-dst}} {{autostart-dst}} {{icon-dst}} {{icon-symbolic-dst}}
+    rm -f {{bin-dst}} {{desktop-dst}} {{before-dst}} {{metainfo-dst}} {{man-dst}} {{autostart-dst}} {{icon-dst}} {{icon-symbolic-dst}}
 
 vendor:
     #!/usr/bin/env bash

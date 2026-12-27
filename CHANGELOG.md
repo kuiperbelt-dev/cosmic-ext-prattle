@@ -2,6 +2,7 @@
 
 ## 0.2.3 (not released yet)
 
+- Prattle has a new icon and a new app ID. Your settings, your words and a turned-off login item come along.
 - In a wide window, About opens beside the settings.
 - "Your words" has a link back above its title.
 - About says "Source code".

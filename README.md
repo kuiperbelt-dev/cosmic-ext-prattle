@@ -16,7 +16,7 @@ it, talk, and tap it again.
 ## Install
 
 Download `cosmic-ext-prattle_<version>_amd64.deb` from the
-[releases page](https://github.com/prestonbrown/cosmic-ext-prattle/releases) and install it:
+[releases page](https://github.com/kuiperbelt-dev/cosmic-ext-prattle/releases) and install it:
 
 ```sh
 sudo apt install ./cosmic-ext-prattle_*_amd64.deb

@@ -1,0 +1,1 @@
+mv_conffile /etc/xdg/autostart/io.github.prestonbrown.cosmic_ext_prattle.desktop /etc/xdg/autostart/dev.kuiperbelt.Prattle.desktop 0.2.4~
