@@ -104,6 +104,7 @@ pub enum Message {
     CloseNote,
     /// The window is to close: asks first while a download runs.
     Close,
+    CloseKey,
     Quit,
     KeepOpen,
     /// Copies the kept text with this index.
@@ -217,6 +218,11 @@ fn about() -> About {
 /// Whether the drawer goes beside the settings, at a window width and the toolkit's zoom.
 fn drawer_beside(width: f32, scale: f32) -> bool {
     width / scale >= SHARES_WITH_DRAWER
+}
+
+/// Ctrl+W and Ctrl+Q.
+fn closes(key: &keyboard::Key, held: keyboard::Modifiers) -> bool {
+    held == keyboard::Modifiers::CTRL && matches!(key.as_ref(), keyboard::Key::Character("w" | "q"))
 }
 
 /// Sends one request on a connection of its own. The service may be off, which is no error here.
@@ -471,6 +477,9 @@ impl Application for Window {
             event::Event::Window(window::Event::Focused) => Some(Message::Focus(true)),
             event::Event::Window(window::Event::Unfocused) => Some(Message::Focus(false)),
             event::Event::Window(window::Event::CloseRequested) => Some(Message::Close),
+            event::Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) if closes(&key, modifiers) => {
+                Some(Message::CloseKey)
+            }
             _ => None,
         });
         let keys = if self.recording.as_ref().is_some_and(|r| r.taken.is_none()) {
@@ -604,6 +613,9 @@ impl Application for Window {
                 }
             }
             Message::CloseNote => self.note = None,
+            // While new keys are recorded, they are not commands.
+            Message::CloseKey if self.recording.is_some() => {}
+            Message::CloseKey => return self.update(Message::Close),
             Message::Close => {
                 if self.download.bytes.is_none() {
                     return self.update(Message::Quit);
@@ -719,6 +731,16 @@ mod tests {
         assert!(!drawer_beside(460.0, 1.0));
         // 1100 px zoomed by 1.5 has room for 733.
         assert!(!drawer_beside(1100.0, 1.5));
+    }
+
+    #[test]
+    fn ctrl_w_and_ctrl_q_close() {
+        let key = |c: &str| keyboard::Key::Character(c.into());
+        assert!(closes(&key("w"), Modifiers::CTRL));
+        assert!(closes(&key("q"), Modifiers::CTRL));
+        assert!(!closes(&key("w"), Modifiers::empty()));
+        assert!(!closes(&key("q"), Modifiers::CTRL | Modifiers::SHIFT));
+        assert!(!closes(&key("e"), Modifiers::CTRL));
     }
 
     #[test]
