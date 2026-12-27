@@ -355,7 +355,6 @@ impl Window {
                 self.levels = meter::Levels::default();
                 self.hears = false;
                 self.muted = false;
-                self.note = None;
                 self.show_text("");
             }
             Event::Hearing => self.hears = true,
@@ -369,6 +368,8 @@ impl Window {
             Event::Thinking if self.trying == Trying::Listening => self.trying = Trying::Thinking,
             Event::Final { text, here: true, .. } => {
                 self.trying = Trying::No;
+                // Not while listening: that would move the Stop button from under the pointer.
+                (self.note, self.note_of) = (None, None);
                 self.show_text(&text);
             }
             Event::Trouble(t) => {

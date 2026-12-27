@@ -16,6 +16,8 @@ use crate::{NAME, fl, meter};
 const MAX_WIDTH: f32 = 800.0;
 const TRY_HEIGHT: f32 = 120.0;
 const MICROPHONE_WIDTH: f32 = 380.0;
+/// Microphone names up to this many characters fit the list at its own width.
+const SHORT_NAME: usize = 24;
 /// The scrolling page.
 pub static PAGE: LazyLock<widget::Id> = LazyLock::new(widget::Id::unique);
 
@@ -213,6 +215,11 @@ fn microphone_choices(w: &Window) -> (Vec<String>, usize) {
 
 fn options(w: &Window) -> Element<'_, Message> {
     let (microphones, chosen) = microphone_choices(w);
+    let width = if microphones.iter().any(|m| m.chars().count() > SHORT_NAME) {
+        Length::Fixed(MICROPHONE_WIDTH)
+    } else {
+        Length::Shrink
+    };
     settings::section()
         .title(fl!("settings-title"))
         .add(shortcut(w))
@@ -227,7 +234,7 @@ fn options(w: &Window) -> Element<'_, Message> {
         // Wide enough for the names, so their list does not run out of the window.
         .add(settings::flex_item(
             fl!("microphone"),
-            widget::dropdown(microphones, Some(chosen), Message::Microphone).width(Length::Fixed(MICROPHONE_WIDTH)),
+            widget::dropdown(microphones, Some(chosen), Message::Microphone).width(width),
         ))
         .add(
             widget::list::button(
@@ -276,12 +283,13 @@ fn shortcut(w: &Window) -> Element<'_, Message> {
     if let Some(r) = &w.recording {
         let pressed = r.keys();
         return if let Some((keys, runs)) = &r.taken {
+            // Cancel stays where it was while the keys were pressed, so a second click cannot take them.
             row.description(fl!("shortcut-runs", key = shown(keys), what = runs.as_str()))
                 .control(buttons(vec![
-                    cancel(),
                     widget::button::suggested(fl!("shortcut-replace"))
                         .on_press(Message::TakeKeys)
                         .into(),
+                    cancel(),
                 ]))
         } else if let Some(keys) = &r.refused {
             row.description(if keys.is_empty() {
