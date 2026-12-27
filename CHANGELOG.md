@@ -8,6 +8,9 @@
 - A wide window shows the settings a little wider, and a narrow one has slimmer margins.
 - The line in About stays centered when it takes two lines.
 - About has a link to send feedback.
+- With no text field to type into, nothing is typed as key presses any more, except in terminals. The bubble says
+  "No text field", and the text is kept in the Prattle window.
+- A window that comes to the front while you dictate gets no text. It is kept.
 
 ## 0.2.2 (2026-12-26)
 

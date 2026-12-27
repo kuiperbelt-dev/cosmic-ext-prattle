@@ -24,7 +24,8 @@ protocol only to programs outside a sandbox).
   (`pieces.rs`). A piece is written on a thread of its own, and the live model runs on meanwhile and afterwards: each
   model has its own buffers, and the two never run on one model. The last sentence waits, because the model ends its text with a period wherever the sound stops. A
   piece goes only into the window where the dictation began. It waits while another one has the focus, while a password
-  field does, and while the shortcut is held in an app that needs typed keys.
+  field does, and while the shortcut is held in an app that needs typed keys. The rest goes to another window only
+  when the second tap is made there, in a text field.
 - **Two processes.** The service (`serve`) stays: input method, bubble, socket. The models live in a second process
   (`listen`), which the key press starts and which is ended 30 s after the last dictation. That returns the memory and
   the threads of the graphics driver, and a crash there costs one sentence, not the service. The recorder starts before
@@ -36,7 +37,8 @@ protocol only to programs outside a sandbox).
   once a second), or when the GPU fails. Otherwise it stays and leaves old sound out: the live text is a preview, and the
   accurate model hears everything.
 - **Input method.** The service stays connected, because Chromium apps ask for one only when they get the focus. The
-  live text is the preedit string. The final text is one commit. Windows without text input get key presses.
+  live text is the preedit string. The final text is one commit. Without a text field,
+  only terminals get key presses (`target.rs`): elsewhere single letters are commands, so the text is kept for the window.
 - **One slot.** COSMIC allows one input method per seat. While Prattle holds it, Characters and others send their
   text to the service (`Insert`). When another program holds it, the service tries again every 5 s and the window says so.
 - **The shortcut is COSMIC's.** It is an ordinary custom shortcut that runs `start`. The window edits the same file as

@@ -27,6 +27,7 @@ use wayland_protocols_misc::{
 
 use super::focus::{self, Focused};
 use super::hear::{Heard, Order};
+use super::target::{self, Moment, Way};
 use super::worker::Worker;
 use super::{Outlet, typing};
 use crate::config::{Config, folders};
@@ -263,6 +264,8 @@ struct Dictation {
     meant_for: Focused,
     /// A text field was there at the start.
     into_field: bool,
+    /// A second tap ended it.
+    tapped: bool,
     /// The app shows live text at the cursor.
     inline: bool,
     shown: bool,
@@ -315,6 +318,19 @@ impl Dictation {
             field.before_cursor
         } else {
             self.wrote
+        }
+    }
+    /// What the text would meet if it went in now, with the focus on `focused`.
+    fn moment(&self, field: &Field, focused: &Focused) -> Moment {
+        // A recorder that ended by itself leaves no moment when the key went up.
+        let moved = self.stopped.is_some() && self.meant_for != *focused;
+        Moment {
+            field: field.active,
+            secret: field.secret,
+            had_field: self.into_field,
+            moved,
+            other_window: self.started_in != *focused,
+            tapped_here: self.tapped,
         }
     }
     fn warning(&self) -> Option<Instant> {
@@ -546,7 +562,13 @@ impl Service {
     fn start(&mut self, by_window: bool) -> io::Result<()> {
         if let Some(d) = &self.now {
             // The second tap. A press while the shortcut is held is the keyboard repeating itself.
-            return if d.latched || d.by_window { self.stop() } else { Ok(()) };
+            if !(d.latched || d.by_window) {
+                return Ok(());
+            }
+            if let Some(d) = &mut self.now {
+                d.tapped = d.latched;
+            }
+            return self.stop();
         }
         // Events that came with the key press may still be on the way.
         self.roundtrip()?;
@@ -580,14 +602,17 @@ impl Service {
             (self.w.hold, self.w.let_go, self.w.mapped) = (Hold::default(), false, false);
             self.grab = Some(method.grab_keyboard(&self.queue.handle(), ()));
         }
+        let focused = focus::focused();
         log(format!(
             "listening ({})",
             if here {
                 "window"
             } else if self.w.field.active {
                 "text field"
-            } else {
+            } else if target::takes_keys(&focused.app) {
                 "no text field, will type"
+            } else {
+                "no text field, will keep"
             }
         ));
         self.now = Some(Dictation {
@@ -597,6 +622,7 @@ impl Service {
             here,
             meant_for: Focused::default(),
             into_field: self.w.field.active,
+            tapped: false,
             inline,
             shown: false,
             latched: false,
@@ -607,7 +633,7 @@ impl Service {
             waiting: String::new(),
             first_after: self.w.field.before_cursor,
             wrote: None,
-            started_in: focus::focused(),
+            started_in: focused,
         });
         self.out.tell(Event::Listening { here });
         if !here {
@@ -768,19 +794,19 @@ impl Service {
     fn piece(&mut self, text: &str) -> io::Result<()> {
         let Some(d) = &mut self.now else { return Ok(()) };
         d.waiting = follow(&d.waiting, text);
-        // The user went to another window, or has just stopped.
-        if d.here || d.stopped.is_some() || self.w.field.secret || focus::focused() != d.started_in {
+        // Typed letters would be shortcuts while the user holds the modifiers of theirs.
+        if d.here || d.stopped.is_some() || !self.w.field.active && !d.latched {
             return Ok(());
         }
-        // Typed letters would be shortcuts while the user holds the modifiers of theirs.
-        if !self.w.field.active && (d.into_field || !d.latched) {
+        let focused = focus::focused();
+        let way = target::way(d.moment(&self.w.field, &focused), || target::takes_keys(&focused.app));
+        if way == Way::Nowhere {
             return Ok(());
         }
         let text = self.w.field.fit(&d.waiting, d.before(&self.w.field));
-        let done = if self.w.field.active {
-            self.commit(&text)?
-        } else {
-            self.type_keys(&text)?
+        let done = match way {
+            Way::Field => self.commit(&text)?,
+            _ => self.type_keys(&text)?,
         };
         if let Some(d) = self.now.as_mut().filter(|_| done) {
             d.wrote = text.chars().next_back();
@@ -855,8 +881,6 @@ impl Service {
         self.release()?;
         self.roundtrip()?;
         let Some(d) = &self.now else { return Ok(()) };
-        // A recorder that ended by itself leaves no moment when the key went up.
-        let meant_for = d.stopped.map(|_| d.meant_for.clone());
         let (here, into_field) = (d.here, d.into_field);
         let text = follow(&d.waiting, text);
         let same = focus::focused() == d.started_in;
@@ -877,16 +901,15 @@ impl Service {
             Some(d) if same => d.before(&self.w.field),
             _ => self.w.field.before_cursor,
         };
-        // Text never goes into a password field, or into a window the user switched to meanwhile.
-        let moved = meant_for.is_some_and(|w| w != focus::focused());
-        let done = if self.w.field.secret || moved {
-            false
-        } else if self.w.field.active {
-            self.commit(&self.w.field.fit(&text, before))?
-        } else if into_field {
-            false
-        } else {
-            self.type_keys(&self.w.field.fit(&text, before))?
+        let focused = focus::focused();
+        let way = match &self.now {
+            Some(d) => target::way(d.moment(&self.w.field, &focused), || target::takes_keys(&focused.app)),
+            None => Way::Nowhere,
+        };
+        let done = match way {
+            Way::Field => self.commit(&self.w.field.fit(&text, before))?,
+            Way::Keys => self.type_keys(&self.w.field.fit(&text, before))?,
+            Way::Nowhere => false,
         };
         self.now = None;
         self.out.tell(Event::Final {
@@ -898,7 +921,12 @@ impl Service {
             self.out.tell(Event::Kept(text));
             self.out.tell(Event::Trouble(Trouble::NoField));
         }
-        log(format!("delivered: {done}, {ms} ms after letting go"));
+        let how = match way {
+            Way::Field if done => "put into the text field",
+            Way::Keys if done => "typed as keys",
+            _ => "not delivered, kept",
+        };
+        log(format!("{how}, {ms} ms after letting go"));
         Ok(())
     }
 }
@@ -983,6 +1011,7 @@ mod tests {
             here: false,
             meant_for: Focused::default(),
             into_field: true,
+            tapped: false,
             inline: false,
             shown: false,
             latched: true,

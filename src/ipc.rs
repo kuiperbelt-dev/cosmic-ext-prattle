@@ -90,7 +90,7 @@ pub enum Trouble {
     /// The microphone sends nothing but silence.
     Silent,
     PasswordField,
-    /// The field is gone; the text is kept in the window.
+    /// There is nowhere to put the text; it is kept for the window.
     NoField,
     ModelsFailed,
     /// The process with the models ended or hung.

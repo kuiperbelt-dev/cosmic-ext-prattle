@@ -40,6 +40,7 @@ that key is taken, the window says so.
 - One dictation can be half an hour long.
 - After a tap it stops by itself when you say nothing for 15 seconds, or after a minute of quiet.
 - It does not listen in password fields.
+- With no text field, nothing is typed (terminals aside). Open Prattle to copy the text.
 - Speech is best in English. The word list and the spoken punctuation work in English only.
 - In terminals a "new line" becomes a space, because a line break there would run the command.
 

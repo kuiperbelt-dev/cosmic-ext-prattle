@@ -7,6 +7,7 @@ mod focus;
 mod hear;
 mod input;
 mod models;
+mod target;
 mod typing;
 mod worker;
 
