@@ -19,6 +19,7 @@
 - With dictation off, the shortcut says so and offers to turn it on.
 - The download says in plain words when there is no connection or too little space.
 - A download that is begun again shows what is already there, and closing the window asks first.
+- In the Prattle window, Esc stops Talk, and Ctrl+W and Ctrl+Q close the window.
 - The bubble has Stop and Discard in place of its close button.
 - Discarded text and text with nowhere to go show under "Kept text" in the window, with Copy, until Prattle stops.
 

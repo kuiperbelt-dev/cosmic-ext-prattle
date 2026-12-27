@@ -453,6 +453,9 @@ impl Application for Window {
         if std::mem::take(&mut self.closing) {
             return Task::none();
         }
+        if self.trying == Trying::Listening {
+            return self.update(Message::Talk);
+        }
         if self.recording.is_some() {
             return self.update(Message::Record(false));
         }
