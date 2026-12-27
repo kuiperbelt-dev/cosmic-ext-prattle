@@ -12,6 +12,8 @@ pub struct Config {
     pub enabled: bool,
     /// The PulseAudio name of the microphone. Empty: the system's default.
     pub microphone: String,
+    /// What it was called when it was chosen, to name it while it is not there.
+    pub microphone_label: String,
     /// Names and terms written the user's way.
     pub words: Vec<String>,
     /// For some of them, what is heard in their place, with commas between several.
@@ -30,6 +32,7 @@ impl Default for Config {
         Config {
             enabled: false,
             microphone: String::new(),
+            microphone_label: String::new(),
             words: vec![],
             heard_as: BTreeMap::new(),
             spoken_marks: true,

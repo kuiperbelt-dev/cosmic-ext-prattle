@@ -24,6 +24,16 @@ pub fn list() -> Vec<Microphone> {
     out.map(|o| parse(&o.stdout)).unwrap_or_default()
 }
 
+/// The PulseAudio name of the system's default microphone. Empty when none is told.
+pub fn default_name() -> String {
+    let out = Command::new("pactl")
+        .arg("get-default-source")
+        .stdin(Stdio::null())
+        .output();
+    out.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .unwrap_or_default()
+}
+
 fn parse(json: &[u8]) -> Vec<Microphone> {
     let all: Vec<serde_json::Value> = serde_json::from_slice(json).unwrap_or_default();
     all.iter()

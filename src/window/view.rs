@@ -15,6 +15,7 @@ use crate::{NAME, fl, meter};
 /// The sections' widest.
 const MAX_WIDTH: f32 = 800.0;
 const TRY_HEIGHT: f32 = 120.0;
+const MICROPHONE_WIDTH: f32 = 380.0;
 /// The scrolling page.
 pub static PAGE: LazyLock<widget::Id> = LazyLock::new(widget::Id::unique);
 
@@ -187,18 +188,31 @@ fn try_it(w: &Window) -> Element<'_, Message> {
         .into()
 }
 
-fn options(w: &Window) -> Element<'_, Message> {
-    let mut microphones = vec![fl!("microphone-default")];
-    microphones.extend(w.microphones.iter().map(|m| m.label.clone()));
-    let chosen = if w.config.microphone.is_empty() {
-        Some(0)
+/// The names in the microphone's list, and which is chosen.
+fn microphone_choices(w: &Window) -> (Vec<String>, usize) {
+    let default = w.microphones.iter().find(|m| m.name == w.default_microphone);
+    let mut names = vec![match default {
+        Some(m) => fl!("microphone-default-is", name = m.label.as_str()),
+        None => fl!("microphone-default"),
+    }];
+    names.extend(w.microphones.iter().map(|m| m.label.clone()));
+    let wanted = &w.config.microphone;
+    let chosen = if wanted.is_empty() {
+        0
+    } else if let Some(i) = w.microphones.iter().position(|m| m.name == *wanted) {
+        i + 1
     } else {
-        // One that is unplugged right now shows as no choice and stays set.
-        w.microphones
-            .iter()
-            .position(|m| m.name == w.config.microphone)
-            .map(|i| i + 1)
+        let label = Some(&w.config.microphone_label)
+            .filter(|l| !l.is_empty())
+            .unwrap_or(wanted);
+        names.push(fl!("microphone-gone", name = label.as_str()));
+        names.len() - 1
     };
+    (names, chosen)
+}
+
+fn options(w: &Window) -> Element<'_, Message> {
+    let (microphones, chosen) = microphone_choices(w);
     settings::section()
         .title(fl!("settings-title"))
         .add(shortcut(w))
@@ -210,9 +224,10 @@ fn options(w: &Window) -> Element<'_, Message> {
                     .toggler(w.config.tap_latches, Message::Taps)
             }),
         )
-        .add(settings::item(
+        // Wide enough for the names, so their list does not run out of the window.
+        .add(settings::flex_item(
             fl!("microphone"),
-            widget::dropdown(microphones, chosen, Message::Microphone),
+            widget::dropdown(microphones, Some(chosen), Message::Microphone).width(Length::Fixed(MICROPHONE_WIDTH)),
         ))
         .add(
             widget::list::button(

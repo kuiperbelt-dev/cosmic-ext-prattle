@@ -96,6 +96,7 @@ pub enum Message {
     Found {
         shortcut: Option<Shortcut>,
         microphones: Vec<Microphone>,
+        default_microphone: String,
     },
     ToggleAbout,
     Scrolled(AbsoluteOffset),
@@ -173,6 +174,7 @@ pub struct Window {
     shortcut: Option<Shortcut>,
     recording: Option<Recording>,
     microphones: Vec<Microphone>,
+    default_microphone: String,
     typed: String,
     typed_heard: String,
     /// Texts that went nowhere, newest first, and the one copied last.
@@ -253,6 +255,7 @@ fn reread() -> Task<Message> {
         tokio::task::spawn_blocking(|| Message::Found {
             shortcut: Setup::from_env().and_then(|s| keys::shortcut(&s)).ok(),
             microphones: mic::list(),
+            default_microphone: mic::default_name(),
         })
         .await
         .unwrap_or(Message::Reread)
@@ -413,6 +416,7 @@ impl Application for Window {
             shortcut: None,
             recording: None,
             microphones: vec![],
+            default_microphone: String::new(),
             typed: String::new(),
             typed_heard: String::new(),
             kept: vec![],
@@ -574,12 +578,14 @@ impl Application for Window {
             Message::TakeKeys => return self.recorded(true),
             Message::Taps(on) => self.change(|c| c.tap_latches = on),
             Message::Microphone(i) => {
-                // The first entry is the system's default.
-                let name = i
-                    .checked_sub(1)
-                    .and_then(|i| self.microphones.get(i))
-                    .map(|m| m.name.clone());
-                self.change(|c| c.microphone = name.unwrap_or_default());
+                // The first entry is the system's default. One past the list is the chosen one that is not there.
+                let chosen = match i.checked_sub(1) {
+                    None => Some((String::new(), String::new())),
+                    Some(i) => self.microphones.get(i).map(|m| (m.name.clone(), m.label.clone())),
+                };
+                if let Some((name, label)) = chosen {
+                    self.change(|c| (c.microphone, c.microphone_label) = (name, label));
+                }
             }
             Message::Marks(on) => self.change(|c| c.spoken_marks = on),
             Message::Tones(on) => self.change(|c| c.tones = on),
@@ -614,9 +620,14 @@ impl Application for Window {
                 }
             }
             Message::Reread => return reread(),
-            Message::Found { shortcut, microphones } => {
+            Message::Found {
+                shortcut,
+                microphones,
+                default_microphone,
+            } => {
                 self.shortcut = shortcut;
                 self.microphones = microphones;
+                self.default_microphone = default_microphone;
             }
             Message::ToggleAbout => {
                 self.about_open = !self.about_open;
