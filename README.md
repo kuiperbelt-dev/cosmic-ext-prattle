@@ -1,65 +1,99 @@
+<img src="https://kuiperbelt.dev/img/app-prattle.svg" alt="" width="96" align="right">
+
 # Prattle
 
-Voice typing for the COSMIC™ desktop. Hold Super+D and talk, and the words appear at the cursor, in any app. Or tap
-it, talk, and tap it again.
+Talk instead of typing, in any app. The AI model runs on your own computer, so nothing you say ever leaves it (GPU or CPU work!).
+
+[kuiperbelt.dev/prattle](https://kuiperbelt.dev/prattle/) · [What's new](CHANGELOG.md)
 
 ![Talking, with the text going into COSMIC Text Editor](docs/images/bubble.png)
 
-- Speech is turned into text on your computer. Nothing you say is sent anywhere.
-- The text shows while you talk. When you stop, it is checked once more and then inserted.
-- Names and terms you list are spelled your way.
-- "Comma", "period", "question mark", "new line" and "new paragraph" said aloud become punctuation.
-- The shortcut is an ordinary COSMIC shortcut. Change it in Prattle or in COSMIC Settings.
-
-![The Prattle window](docs/images/window.png)
+Hold Super+D and talk. You see the text while you talk, and when you stop, it's checked once more and inserted at the cursor.
 
 ## Install
 
-Download `cosmic-ext-prattle_<version>_amd64.deb` from the
-[releases page](https://github.com/kuiperbelt-dev/cosmic-ext-prattle/releases) and install it:
+Add my package source once, and you get updates with the rest of your system:
+
+```sh
+curl -LO https://apt.kuiperbelt.dev/kuiperbelt-archive.deb
+sudo apt install ./kuiperbelt-archive.deb
+sudo apt update
+sudo apt install cosmic-ext-prattle
+```
+
+After that all my apps are in COSMIC Store too.
+
+If you'd rather not add it, download the `.deb` from the [releases page](https://github.com/kuiperbelt-dev/cosmic-ext-prattle/releases), open a terminal in the folder it's in, and run:
 
 ```sh
 sudo apt install ./cosmic-ext-prattle_*_amd64.deb
 ```
 
-It installs on Pop!_OS 24.04, Ubuntu 24.04 and Debian 13, or newer (amd64).
+It's for Pop!_OS, Ubuntu 24.04 or newer, and Debian 13, on 64-bit Intel and AMD processors. Prattle needs COSMIC.
 
-Open Prattle and press Download. That fetches the speech models (1.5 GB, once) from huggingface.co. Then press "Use
-Super+D" for the shortcut. If that key is taken, the window says so.
+You also need:
 
-## What it needs
+- a processor with AVX2 (2013 or later) and about 2 GB of free memory while you talk. The rest of the time Prattle uses about 30 MB.
+- for the graphics card, Vulkan and about 2.3 GB of free graphics memory. Without it the processor does the work.
 
-- COSMIC on Wayland. There is no Flatpak: COSMIC does not let sandboxed apps insert text.
-- A processor with AVX2 (2013 or later) and about 2 GB of free memory while you dictate. The rest of the time it uses about 30 MB.
-- To use the graphics card: Vulkan and about 2.3 GB of free graphics memory, given back 10 seconds after you stop.
-  Without it the processor does the work.
-- No other input method, such as IBus or Fcitx, running at the same time.
+## First steps
 
-## Good to know
+1. Open Prattle and press **Download**. That gets the speech models, 1.5 GB, once.
+2. Press **Use Super+D**. If something else already has that key, the window says so.
+3. Hold Super+D and talk, or tap it, talk, and tap it again.
 
+Say "comma", "period", "question mark", "new line" or "new paragraph" to get one. Put names and terms it gets wrong into **Your words**, and they are spelled your way.
+
+## Known limits
+
+- It works best in English. The word list and spoken punctuation work in English only, and so does the app.
 - One dictation can be half an hour long.
-- After a tap it stops by itself when you say nothing for 15 seconds, or after a minute of quiet.
-- It does not listen in password fields.
-- With no text field, nothing is typed (terminals aside). Open Prattle to copy the text.
-- Speech is best in English. The word list and the spoken punctuation work in English only.
-- In terminals a "new line" becomes a space, because a line break there would run the command.
+- After a tap, it stops by itself when you say nothing for 15 seconds, or after a minute of quiet.
+- It doesn't listen in password fields.
+- If there's no text field to type into, the text is kept in the Prattle window for you to copy.
+- In a terminal, "new line" becomes a space, because a line break would run the command.
+- It doesn't work while IBus or Fcitx is running.
+- There's no Flatpak. COSMIC doesn't let sandboxed apps insert text.
 
-## Build
+## Privacy and files
 
-Needs Rust, `just`, `cmake`, `glslc`, `libvulkan-dev`, `spirv-headers`, `libxkbcommon-dev` and `libespeak-ng1`.
+Prattle doesn't collect anything, and what you say stays on your computer. The only thing it downloads is the speech models, from huggingface.co.
+
+| Where | What |
+|---|---|
+| `~/.config/cosmic/io.github.prestonbrown.cosmic_ext_prattle/` | Settings and your words |
+| `~/.local/share/cosmic-ext-prattle/models/` | The speech models |
+| `~/.cache/cosmic-ext-prattle/` | Compiled programs for the graphics card |
+
+To remove Prattle, run `cosmic-ext-prattle keys remove` first, so Super+D does again what it did before. Then `sudo apt remove cosmic-ext-prattle`, and delete the models folder.
+
+## Build it yourself
+
+You need a current stable [Rust](https://rustup.rs) and these packages:
 
 ```sh
-just            # build
-just test       # tests
-just package    # .deb
+sudo apt install build-essential just pkg-config cmake glslc libvulkan-dev spirv-headers \
+  libxkbcommon-dev libwayland-dev libespeak-ng1
+git clone https://github.com/kuiperbelt-dev/cosmic-ext-prattle
+cd cosmic-ext-prattle
+just build-release
+sudo just install
 ```
 
-`tools/build-deb.sh` builds the release package on Ubuntu 24.04. It needs a Rust toolchain newer than Ubuntu's.
+`tools/build-deb.sh` makes the `.deb`. Run it on Ubuntu 24.04 with Rust installed; it gets the rest with `apt`.
+
+## Feedback and contributing
+
+My apps don't phone home, so I only know what you tell me. What broke, what's missing, what gets on your nerves? [Send feedback](https://kuiperbelt.dev/feedback/) or open an [issue](https://github.com/kuiperbelt-dev/cosmic-ext-prattle/issues). Tell me if you like something, too.
+
+If you like to tinker, it's all here. Take Prattle apart, build your own version, send me a pull request. [docs/DESIGN.md](docs/DESIGN.md) explains how it works inside.
 
 ## License
 
-GPL-3.0-or-later. The speech models are by NVIDIA:
-[Nemotron 3.5 ASR Streaming](https://huggingface.co/nvidia/nemotron-3.5-asr-streaming-0.6b) (OpenMDW-1.1) and
-[Parakeet TDT v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) (CC BY 4.0).
+[GPL-3.0-or-later](LICENSE). [THIRD-PARTY-LICENSES.md](THIRD-PARTY-LICENSES.md) lists everything built into it.
 
-COSMIC is a trademark of System76.
+The speech models are by NVIDIA: [Nemotron 3.5 ASR Streaming](https://huggingface.co/nvidia/nemotron-3.5-asr-streaming-0.6b) (OpenMDW-1.1) and [Parakeet TDT v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) (CC BY 4.0). Prattle downloads the GGUF versions of them from [handy-computer](https://huggingface.co/handy-computer).
+
+COSMIC is a trademark of System76, Inc. Prattle is an independent project and is not affiliated with or endorsed by System76.
+
+This project was written with substantial help from AI coding tools, and reviewed and tested by a human.
