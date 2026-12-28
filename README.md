@@ -1,4 +1,4 @@
-<img src="https://kuiperbelt.dev/img/app-prattle.svg" alt="" width="96" align="right">
+<img src="res/dev.kuiperbelt.Prattle.svg" alt="" width="96" align="right">
 
 # Prattle
 
