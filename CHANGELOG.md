@@ -4,6 +4,7 @@
 
 - Text goes into other programs through a new typing service, so Prattle can run beside other apps that type for you.
 - When that service cannot start or stops, the bubble says so and what you dictated is kept.
+- Dictation works again right after an update, without logging out first.
 
 ## 0.2.3 (2026-12-27)
 

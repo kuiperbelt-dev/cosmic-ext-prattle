@@ -10,7 +10,9 @@ mod models;
 mod target;
 mod worker;
 
+use std::os::unix::fs::MetadataExt;
 use std::os::unix::net::UnixStream;
+use std::os::unix::process::CommandExt;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -21,11 +23,13 @@ use crate::config::{Config, folders};
 use crate::ipc::{self, Event, Request, State, Trouble};
 pub use bubble::trouble;
 pub use hear::work;
-use input::{In, Inbox, Service};
+use input::{Ended, In, Inbox, Service};
 use worker::Worker;
 
 /// A window that does not read for this long is not waited for.
 const SLOW_CLIENT: Duration = Duration::from_millis(200);
+/// How often the service looks whether an update has replaced its program.
+const LOOK_FOR_UPDATE: Duration = Duration::from_secs(30);
 
 /// Where the service's news goes: the bubble, and every client that watches.
 pub struct Outlet {
@@ -48,6 +52,13 @@ impl Outlet {
     }
     fn state(&self, s: State) {
         self.tell(Event::State(s));
+    }
+    /// Whether no window watches and no text is kept that a new service would not have.
+    fn unused(&self, state: &State) -> bool {
+        // A window that is gone is only noticed when something is sent.
+        self.state(state.clone());
+        self.watchers.lock().unwrap_or_else(|e| e.into_inner()).is_empty()
+            && self.kept.lock().unwrap_or_else(|e| e.into_inner()).is_empty()
     }
     fn live_text_in_bubble(&self, on: bool) {
         let _ = self.bubble.send(bubble::Message::ShowText(on));
@@ -82,6 +93,21 @@ pub fn say_off() -> std::io::Result<()> {
     bubble::run(news).map_err(std::io::Error::other)
 }
 
+/// Tells the service when its program has been replaced, again and again, as it may have no time for it.
+fn look_for_update(inbox: &Inbox) {
+    let (Ok(running), Ok(program)) = (std::fs::metadata("/proc/self/exe"), crate::program()) else {
+        return;
+    };
+    loop {
+        std::thread::sleep(LOOK_FOR_UPDATE);
+        let settled =
+            |m: &std::fs::Metadata| m.ctime() + 10 < std::time::UNIX_EPOCH.elapsed().map_or(0, |t| t.as_secs() as i64);
+        if std::fs::metadata(&program).is_ok_and(|m| m.ino() != running.ino() && settled(&m)) {
+            inbox.put(In::Updated);
+        }
+    }
+}
+
 pub fn serve() -> Result<(), Box<dyn std::error::Error>> {
     let config = Config::load();
     if !config.enabled {
@@ -110,6 +136,10 @@ pub fn serve() -> Result<(), Box<dyn std::error::Error>> {
     });
     let (inbox, received) = Inbox::new();
     let mut service = Service::new(config, Worker::new(inbox.clone()), out, inbox.clone());
+    std::thread::spawn({
+        let inbox = inbox.clone();
+        move || look_for_update(&inbox)
+    });
     std::thread::spawn(move || {
         for client in listener.incoming().filter_map(Result::ok) {
             let inbox = inbox.clone();
@@ -135,8 +165,9 @@ pub fn serve() -> Result<(), Box<dyn std::error::Error>> {
         }
     });
     std::thread::spawn(move || {
-        let status = match service.run(received) {
-            Ok(()) => 0,
+        let ended = service.run(received);
+        let status = match &ended {
+            Ok(_) => 0,
             Err(e) => {
                 log(format!("stopped: {e}"));
                 1
@@ -144,6 +175,11 @@ pub fn serve() -> Result<(), Box<dyn std::error::Error>> {
         };
         if let Ok(socket) = ipc::socket_path() {
             let _ = std::fs::remove_file(socket);
+        }
+        if let (Ok(Ended::Updated), Ok(program)) = (ended, crate::program()) {
+            log("updated; starting again");
+            let e = std::process::Command::new(program).arg("serve").exec();
+            log(format!("the update does not start: {e}"));
         }
         // The other threads hold nothing that needs saving, and the models take long to take apart.
         std::process::exit(status);

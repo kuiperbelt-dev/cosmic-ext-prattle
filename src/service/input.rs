@@ -48,6 +48,15 @@ pub enum In {
     WorkerEnded(u32),
     /// The typing service has said something.
     Typing,
+    /// An update has replaced the program's file.
+    Updated,
+}
+
+/// Why the service ends.
+pub enum Ended {
+    Quit,
+    /// To start again as the updated program.
+    Updated,
 }
 
 /// Sends to the event thread.
@@ -244,8 +253,8 @@ impl Service {
         s
     }
 
-    /// Runs until the desktop goes away or a client asks to quit.
-    pub fn run(&mut self, inbox: Receiver<In>) -> io::Result<()> {
+    /// Runs until the desktop goes away, a client asks to quit or there is an update.
+    pub fn run(&mut self, inbox: Receiver<In>) -> io::Result<Ended> {
         let mut next = None;
         loop {
             while let Some(what) = next.take().or_else(|| inbox.try_recv().ok()) {
@@ -253,12 +262,16 @@ impl Service {
                 match what {
                     In::Request(Request::Quit, _) => {
                         self.worker.end();
-                        return Ok(());
+                        return Ok(Ended::Quit);
+                    }
+                    In::Updated if self.now.is_none() && self.out.unused(&self.state) => {
+                        self.worker.end();
+                        return Ok(Ended::Updated);
                     }
                     In::Request(r, from) => self.request(r, from)?,
                     In::Heard(number, h) if number == self.worker.number => self.heard(h)?,
                     In::WorkerEnded(number) if number == self.worker.number => self.worker_failed("it ended")?,
-                    In::Heard(..) | In::WorkerEnded(_) | In::Typing => {}
+                    In::Heard(..) | In::WorkerEnded(_) | In::Typing | In::Updated => {}
                 }
             }
             self.typing_news();

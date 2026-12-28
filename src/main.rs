@@ -24,6 +24,7 @@ mod tones;
 mod window;
 
 use dictation_core::log;
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
 /// The display name, in one place beside the .desktop and metainfo files.
@@ -33,10 +34,19 @@ pub const BINARY: &str = env!("CARGO_PKG_NAME");
 
 const USAGE: &str = "usage: cosmic-ext-prattle [serve | start | quit | keys install|remove|status | --version]";
 
+/// This program's file. After an update it is the new one: the system then calls the running one "(deleted)".
+pub fn program() -> std::io::Result<PathBuf> {
+    let exe = std::env::current_exe()?;
+    Ok(exe
+        .to_str()
+        .and_then(|p| p.strip_suffix(" (deleted)"))
+        .map_or(exe.clone(), PathBuf::from))
+}
+
 /// Starts another copy of this program that outlives this one.
 pub fn spawn(args: &[&str]) -> std::io::Result<()> {
     use std::os::unix::process::CommandExt;
-    let mut child = Command::new(std::env::current_exe()?)
+    let mut child = Command::new(program()?)
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())

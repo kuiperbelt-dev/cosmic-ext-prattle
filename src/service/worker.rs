@@ -47,7 +47,7 @@ impl Worker {
     fn start(&mut self) -> io::Result<Running> {
         let (orders, theirs) = UnixStream::pair()?;
         let answers = orders.try_clone()?;
-        let child = Command::new(std::env::current_exe()?)
+        let child = Command::new(crate::program()?)
             .arg("listen")
             .stdin(Stdio::from(OwnedFd::from(theirs)))
             .stdout(Stdio::null())
