@@ -61,7 +61,7 @@ Prattle doesn't collect anything, and what you say stays on your computer. The o
 
 | Where | What |
 |---|---|
-| `~/.config/cosmic/io.github.prestonbrown.cosmic_ext_prattle/` | Settings and your words |
+| `~/.config/cosmic/dev.kuiperbelt.Prattle/` | Settings and your words |
 | `~/.local/share/cosmic-ext-prattle/models/` | The speech models |
 | `~/.cache/cosmic-ext-prattle/` | Compiled programs for the graphics card |
 

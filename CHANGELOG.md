@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.4 (not released yet)
+## 0.2.4 (2026-12-28)
 
 - Text goes into other programs through a new typing service, so Prattle can run beside other apps that type for you.
 - When that service cannot start or stops, the bubble says so and what you dictated is kept.
