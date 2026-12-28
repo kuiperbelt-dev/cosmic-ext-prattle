@@ -228,9 +228,9 @@ pub struct Service {
 }
 
 impl Service {
-    pub fn connect(config: Config, worker: Worker, out: Arc<Outlet>, inbox: Inbox) -> io::Result<Service> {
+    pub fn new(config: Config, worker: Worker, out: Arc<Outlet>, inbox: Inbox) -> Service {
         let mut s = Service {
-            hand: Hand::new(inbox)?,
+            hand: Hand::new(inbox),
             now: None,
             last: None,
             state: State::default(),
@@ -241,7 +241,7 @@ impl Service {
         };
         s.prepare();
         s.state.ready = true;
-        Ok(s)
+        s
     }
 
     /// Runs until the desktop goes away or a client asks to quit.
@@ -249,7 +249,7 @@ impl Service {
         let mut next = None;
         loop {
             while let Some(what) = next.take().or_else(|| inbox.try_recv().ok()) {
-                self.typing_news()?;
+                self.typing_news();
                 match what {
                     In::Request(Request::Quit, _) => {
                         self.worker.end();
@@ -261,7 +261,7 @@ impl Service {
                     In::Heard(..) | In::WorkerEnded(_) | In::Typing => {}
                 }
             }
-            self.typing_news()?;
+            self.typing_news();
             self.time_passed()?;
             self.hand.quiet(self.now.is_some());
             let wait = self
@@ -279,17 +279,16 @@ impl Service {
     }
 
     /// Takes in what the typing service has said.
-    fn typing_news(&mut self) -> io::Result<()> {
+    fn typing_news(&mut self) {
         let held = |d: &Dictation| d.stopped.is_none() && !d.latched && !d.by_window;
         // A new service in the middle of a dictation does not know that the shortcut is down.
-        if self.hand.news()? && self.now.as_ref().is_some_and(held) {
+        if self.hand.news() && self.now.as_ref().is_some_and(held) {
             self.hand.hold(true);
         }
         if self.state.blocked != self.hand.blocked {
             self.state.blocked = self.hand.blocked;
             self.out.state(self.state.clone());
         }
-        Ok(())
     }
 
     fn next_deadline(&self) -> Option<Instant> {
@@ -383,12 +382,14 @@ impl Service {
             Some(Trouble::ModelsFailed)
         } else if !self.state.ready || !self.hand.connected() {
             Some(Trouble::StillStarting)
-        } else if !by_window && self.hand.blocked {
-            Some(Trouble::Blocked)
         } else if !by_window && self.hand.field.secret {
             Some(Trouble::PasswordField)
         } else if !by_window && !self.hand.hold(true) {
-            Some(Trouble::Blocked)
+            Some(if self.hand.keyboard_off {
+                Trouble::KeyboardOff
+            } else {
+                Trouble::Blocked
+            })
         } else {
             None
         };

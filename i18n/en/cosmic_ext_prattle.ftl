@@ -89,6 +89,7 @@ gpu-hint = Faster. Takes about 2 GB of its memory while you dictate.
 
 trouble-starting = Prattle is still starting
 trouble-blocked = Another typing tool is running, so the shortcut can’t listen
+trouble-keyboard-off = Typing into other apps failed several times. Log out and in again.
 trouble-no-microphone = No microphone found
 trouble-silent = The microphone is silent. Is it muted?
 trouble-password = Dictation is off in password fields

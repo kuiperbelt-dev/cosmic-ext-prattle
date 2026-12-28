@@ -97,6 +97,8 @@ pub enum Trouble {
     ModelsFailed,
     /// Dictation is switched off.
     Off,
+    /// The typing service ended badly too often and does without the keyboard.
+    KeyboardOff,
     /// The dictation ended without a word.
     NoSpeech,
     /// The user discarded the dictation; the text is kept.

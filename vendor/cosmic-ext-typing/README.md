@@ -16,10 +16,12 @@ let go.
 
 ## What to know
 
-- With snippets on, every key press passes through the service. It stores none, writes none down, and sends none to any
-  app. Apps that watch the field hear only whether a space, a letter or an opening bracket is before the cursor. The
-  service keeps the end of the last word in memory, as long as the longest abbreviation. In password fields it keeps
-  nothing.
+- With snippets on, every key press passes through the service. It writes none down, and keeps
+  the end of the text in memory, as long as the longest abbreviation. In password fields it keeps nothing.
+- An app hears that one of its abbreviations was typed, and whether a space, a letter or an opening bracket is before the
+  cursor. An abbreviation has at least two characters. Any program that runs as the user, outside a sandbox, can be such
+  an app: the service trusts them all.
+- A password asked for in a terminal, as by `sudo`, is not marked as one. An abbreviation in it expands.
 - If the service ends, the desktop gives the keyboard back at once. If it hangs for a second, the kernel ends it. After
   three such ends in ten minutes it leaves the keyboard alone.
 - Line breaks of a snippet become spaces in terminals, and in programs that may be one or have one in the same window,

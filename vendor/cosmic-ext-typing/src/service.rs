@@ -155,6 +155,8 @@ impl Service {
             // Whatever round trips have brought.
             self.obey()?;
             self.desk.settle()?;
+            // It may have read a key.
+            self.obey()?;
             if self.retire && self.is_quiet() {
                 log("a newer copy takes over");
                 return self.desk.roundtrip();

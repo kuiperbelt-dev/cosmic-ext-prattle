@@ -1,7 +1,6 @@
 //! Puts text into other programs. The typing service does that (`vendor/cosmic-ext-typing`); other apps share it. This
 //! is the connection to it, with what it last said about the focused text field.
 
-use std::io;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
@@ -14,6 +13,8 @@ use super::input::{In, Inbox};
 
 /// The service answers within half a second, and a computer may be busy.
 const ANSWER: Duration = Duration::from_secs(3);
+/// When the service could not be started, it is tried again after this long.
+const AGAIN: Duration = Duration::from_secs(5);
 /// Text typed as keys takes a few milliseconds for each character.
 const PER_KEY: Duration = Duration::from_millis(10);
 
@@ -26,7 +27,7 @@ pub struct Focused {
     pub app: String,
 }
 
-type Opened = io::Result<(Client, Lines)>;
+type Opened = (Client, Lines);
 
 pub struct Hand {
     inbox: Inbox,
@@ -37,6 +38,8 @@ pub struct Hand {
     pub field: FieldState,
     /// Another program is the desktop's input method.
     pub blocked: bool,
+    /// The service ended badly too often. It cannot tell when the shortcut is let go.
+    pub keyboard_off: bool,
     let_go: bool,
     held: bool,
     quiet: bool,
@@ -54,8 +57,8 @@ fn program() -> PathBuf {
 }
 
 impl Hand {
-    /// Waits for the service, which starts if it does not run.
-    pub fn new(inbox: Inbox) -> io::Result<Hand> {
+    /// Connects in the background. The service starts if it does not run.
+    pub fn new(inbox: Inbox) -> Hand {
         let mut h = Hand {
             inbox,
             to: None,
@@ -64,12 +67,13 @@ impl Hand {
             connection: 0,
             field: FieldState::default(),
             blocked: false,
+            keyboard_off: false,
             let_go: false,
             held: false,
             quiet: false,
         };
-        h.attach(Client::open(&program())?);
-        Ok(h)
+        h.open();
+        h
     }
 
     fn attach(&mut self, (client, lines): (Client, Lines)) {
@@ -87,40 +91,48 @@ impl Hand {
         });
         self.from = rx;
         self.connection += 1;
-        (self.held, self.quiet) = (false, false);
+        (self.held, self.quiet, self.keyboard_off) = (false, false, false);
         self.to = Some(client);
         self.ask(Ask::Watch);
     }
 
-    /// Takes in what has arrived. True: the service is a new one, which knows of no dictation yet. An error: there is
-    /// none, and none can be started.
-    pub fn news(&mut self) -> io::Result<bool> {
+    /// Takes in what has arrived. True: the service is a new one, which knows of no dictation yet.
+    pub fn news(&mut self) -> bool {
         while self.to.is_some() {
             match self.from.try_recv() {
                 Ok(line) => self.note(line),
-                Err(std::sync::mpsc::TryRecvError::Empty) => return Ok(false),
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => self.lost(),
+                Err(std::sync::mpsc::TryRecvError::Empty) => return false,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    log("the typing service ended; connecting again");
+                    self.to = None;
+                    self.field = FieldState::default();
+                    self.open();
+                }
             }
         }
         match self.coming.as_ref().map(Receiver::try_recv) {
             Some(Ok(opened)) => {
                 self.coming = None;
-                self.attach(opened?);
-                Ok(true)
+                self.attach(opened);
+                true
             }
-            _ => Ok(false),
+            _ => false,
         }
     }
 
-    fn lost(&mut self) {
-        log("the typing service ended; connecting again");
-        self.to = None;
-        self.field = FieldState::default();
+    /// Until it works: a busy computer may need longer than one try waits.
+    fn open(&mut self) {
         let (tx, rx) = channel();
         self.coming = Some(rx);
         let inbox = self.inbox.clone();
         std::thread::spawn(move || {
-            let _ = tx.send(Client::open(&program()));
+            loop {
+                match Client::open(&program()) {
+                    Ok(opened) => break drop(tx.send(opened)),
+                    Err(e) => log(format!("the typing service did not start: {e}")),
+                }
+                std::thread::sleep(AGAIN);
+            }
             inbox.put(In::Typing);
         });
     }
@@ -130,7 +142,7 @@ impl Hand {
             Line::Field(f) => self.field = f,
             Line::Blocked { on } => self.blocked = on,
             Line::LetGo => (self.let_go, self.held) = (true, false),
-            Line::KeyboardOff => log("the typing service failed too often and does without the keyboard"),
+            Line::KeyboardOff => self.keyboard_off = true,
             _ => {}
         }
     }

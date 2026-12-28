@@ -67,7 +67,7 @@ const ECHO: Duration = Duration::from_millis(500);
 struct Reported {
     active: bool,
     secret: bool,
-    /// The text before the cursor. None: the field does not say.
+    /// The end of the text before the cursor, no longer than an abbreviation. None: the field does not say.
     before: Option<String>,
     /// Some text is selected.
     selection: bool,
@@ -631,7 +631,9 @@ impl Desktop {
             self.dispatch()?;
         }
         if std::mem::take(&mut self.wl.stirred) {
-            self.wl.aside = true;
+            // The desktop takes the keyboard away without a word when the switcher or the launcher opens. What seems to
+            // be held then may be up.
+            (self.wl.aside, self.wl.at_once) = (true, true);
             self.wl.engine.forget();
         }
         Ok(())
@@ -936,7 +938,8 @@ impl Dispatch<ZwpInputMethodV2, ()> for Wl {
             }
             im::Event::Deactivate => s.said = Reported::default(),
             im::Event::SurroundingText { text, cursor, anchor } => {
-                s.said.before = Some(text.get(..cursor as usize).unwrap_or_default().to_string());
+                let before = text.get(..cursor as usize).unwrap_or_default();
+                s.said.before = Some(s.engine.end_of(before).to_string());
                 s.said.selection = cursor != anchor;
             }
             im::Event::ContentType { hint, purpose } => {
@@ -951,6 +954,11 @@ impl Dispatch<ZwpInputMethodV2, ()> for Wl {
             im::Event::Done => {
                 s.touched |= s.committed.is_none_or(|t| t.elapsed() > ECHO);
                 s.serial += 1;
+                if s.said.secret
+                    && let Some(before) = &mut s.said.before
+                {
+                    before.clear();
+                }
                 s.field = s.said.clone();
                 s.update_engine();
             }

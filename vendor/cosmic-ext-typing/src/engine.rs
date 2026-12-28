@@ -203,8 +203,8 @@ impl Engine {
         self.drain();
         self.snippets = list;
         for s in &mut self.snippets {
-            // Without letters it would be found everywhere.
-            if s.abbreviation.trim().is_empty() {
+            // Without letters it would be found everywhere, and with one an app would hear of every such key.
+            if s.abbreviation.trim().chars().nth(1).is_none() {
                 s.abbreviation.clear();
             }
         }
@@ -218,6 +218,13 @@ impl Engine {
     pub fn set_quiet(&mut self, on: bool) {
         self.quiet = on;
         self.forget();
+    }
+
+    /// As much of the end of a text as an abbreviation can be long, and at least one character.
+    pub fn end_of<'a>(&self, text: &'a str) -> &'a str {
+        let longest = self.snippets.iter().map(|s| s.abbreviation.chars().count()).max();
+        let from = text.char_indices().rev().take(longest.unwrap_or(0).max(1)).last();
+        &text[from.map_or(0, |(at, _)| at)..]
     }
 
     /// Whether the program with the focus can read all of this text.

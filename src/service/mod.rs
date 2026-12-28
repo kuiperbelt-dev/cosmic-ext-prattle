@@ -109,7 +109,7 @@ pub fn serve() -> Result<(), Box<dyn std::error::Error>> {
         kept: Mutex::default(),
     });
     let (inbox, received) = Inbox::new();
-    let mut service = Service::connect(config, Worker::new(inbox.clone()), out, inbox.clone())?;
+    let mut service = Service::new(config, Worker::new(inbox.clone()), out, inbox.clone());
     std::thread::spawn(move || {
         for client in listener.incoming().filter_map(Result::ok) {
             let inbox = inbox.clone();

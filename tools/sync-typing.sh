@@ -16,6 +16,13 @@ if [ -n "$check" ]; then
     diff -r "$new" "$to" && echo "current: $commit"
     exit
 fi
+if [ -d "$to" ] && ! diff -rq "$new/src" "$to/src" > /dev/null; then
+    copy() { sed -n 's/^pub const COPY: u32 = \([0-9]*\);/\1/p' "$1/src/lib.rs"; }
+    if [ "$(copy "$new")" -le "$(copy "$to")" ]; then
+        echo "raise COPY in src/lib.rs first, or a running service is not replaced after an update" >&2
+        exit 1
+    fi
+fi
 rm -rf "$to"
 cp -r "$new" "$to"
 chmod 755 "$to"
