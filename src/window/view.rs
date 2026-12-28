@@ -110,7 +110,8 @@ fn setup(w: &Window) -> Element<'_, Message> {
         section = section.add(text::body(match why {
             Failure::Network => fl!("setup-offline", button = start),
             Failure::Space => fl!("setup-space", size = gigabytes(total - have)),
-            Failure::Other(why) => fl!("setup-failed", why = why.as_str()),
+            Failure::Denied => fl!("setup-denied"),
+            Failure::Other => fl!("setup-failed"),
         }));
     }
     section.into()

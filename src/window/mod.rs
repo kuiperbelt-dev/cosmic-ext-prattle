@@ -286,7 +286,10 @@ impl Window {
         how(&mut self.config);
         match self.config.save() {
             Ok(()) => ask(Request::Reload),
-            Err(e) => self.note = Some(fl!("trouble-save", why = e.to_string())),
+            Err(e) => {
+                dictation_core::log(format!("settings not saved: {e}"));
+                self.note = Some(save_failed(&e.to_string()));
+            }
         }
     }
     fn enable(&mut self, on: bool) {
@@ -798,10 +801,32 @@ fn service_events() -> Subscription<Message> {
     })
 }
 
+/// What is said when the settings were not saved; `said` is the system's own words.
+fn save_failed(said: &str) -> String {
+    if said.contains("No space left") || said.contains("quota") {
+        fl!("trouble-save-full")
+    } else if said.contains("Permission denied") || said.contains("Read-only") {
+        fl!("trouble-save-denied")
+    } else {
+        fl!("trouble-save")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use keyboard::Modifiers;
+
+    #[test]
+    fn a_full_disk_and_a_locked_folder_stay_said() {
+        let said = |kind: i32| std::io::Error::from_raw_os_error(kind).to_string();
+        assert_eq!(save_failed(&said(28)), "The settings were not saved. The disk is full.");
+        assert_eq!(
+            save_failed(&said(13)),
+            "The settings were not saved. Your settings folder is write-protected."
+        );
+        assert_eq!(save_failed("invalid config name"), "The settings were not saved.");
+    }
 
     #[test]
     fn the_drawer_is_beside_the_settings_only_where_both_fit() {

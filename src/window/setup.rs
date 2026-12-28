@@ -26,15 +26,19 @@ pub enum Failure {
     Network,
     /// The disk has no room for what is missing.
     Space,
-    Other(String),
+    /// The folder of the models can't be written.
+    Denied,
+    Other,
 }
 
 impl From<io::Error> for Failure {
     fn from(e: io::Error) -> Self {
+        dictation_core::log(format!("download failed: {e}"));
         match e.kind() {
             io::ErrorKind::NotConnected => Failure::Network,
             io::ErrorKind::StorageFull => Failure::Space,
-            _ => Failure::Other(e.to_string()),
+            io::ErrorKind::PermissionDenied => Failure::Denied,
+            _ => Failure::Other,
         }
     }
 }
@@ -145,7 +149,8 @@ mod tests {
         let of = |kind| Failure::from(io::Error::new(kind, "why"));
         assert_eq!(of(io::ErrorKind::NotConnected), Failure::Network);
         assert_eq!(of(io::ErrorKind::StorageFull), Failure::Space);
-        assert_eq!(of(io::ErrorKind::PermissionDenied), Failure::Other("why".into()));
+        assert_eq!(of(io::ErrorKind::PermissionDenied), Failure::Denied);
+        assert_eq!(of(io::ErrorKind::InvalidData), Failure::Other);
     }
 
     #[test]

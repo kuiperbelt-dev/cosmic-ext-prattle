@@ -30,6 +30,7 @@
 - The bubble has Stop and Discard in place of its close button.
 - Discarded text and text with nowhere to go show under "Kept text" in the window, with Copy, until Prattle stops.
 - On Fedora, "Your words" uses the system's English word list, so more of your names are put right.
+- Messages in plain words.
 
 ## 0.2.2 (2026-12-26)
 
