@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.3 (not released yet)
+## 0.2.3 (2026-12-27)
 
 - Prattle has a new icon and a new app ID. Your settings, your words and a turned-off login item come along.
 - In a wide window, About opens beside the settings.
