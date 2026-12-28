@@ -14,6 +14,10 @@ cargo-target-dir := env('CARGO_TARGET_DIR', 'target')
 bin-src := cargo-target-dir / 'release' / name
 bin-dst := base-dir / 'bin' / name
 
+# Puts text into other programs. Other apps ship the same program and share the one that runs.
+typing-src := cargo-target-dir / 'release' / 'typing'
+typing-dst := base-dir / 'lib' / name / 'typing'
+
 desktop-src := 'res' / (APPID + '.desktop')
 desktop-dst := base-dir / 'share' / 'applications' / (APPID + '.desktop')
 
@@ -64,6 +68,7 @@ fmt:
 
 install:
     install -Dm0755 {{bin-src}} {{bin-dst}}
+    install -Dm0755 {{typing-src}} {{typing-dst}}
     install -Dm0644 {{desktop-src}} {{desktop-dst}}
     install -Dm0644 {{before-src}} {{before-dst}}
     install -Dm0644 {{metainfo-src}} {{metainfo-dst}}
@@ -73,7 +78,7 @@ install:
     install -Dm0644 {{icon-symbolic-src}} {{icon-symbolic-dst}}
 
 uninstall:
-    rm -f {{bin-dst}} {{desktop-dst}} {{before-dst}} {{metainfo-dst}} {{man-dst}} {{autostart-dst}} {{icon-dst}} {{icon-symbolic-dst}}
+    rm -f {{bin-dst}} {{typing-dst}} {{desktop-dst}} {{before-dst}} {{metainfo-dst}} {{man-dst}} {{autostart-dst}} {{icon-dst}} {{icon-symbolic-dst}}
 
 vendor:
     #!/usr/bin/env bash

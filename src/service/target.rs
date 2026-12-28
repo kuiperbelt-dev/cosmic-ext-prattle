@@ -2,8 +2,6 @@
 //! archives and deletes on single letters. So keys go only to programs that are known to take text that way, and
 //! everything else waits in the Prattle window.
 
-use std::path::{Path, PathBuf};
-
 /// What is known at the moment the text is to go in.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Moment {
@@ -29,8 +27,8 @@ pub enum Way {
     Nowhere,
 }
 
-/// `takes_keys` is asked only when nothing else decides.
-pub fn way(now: Moment, takes_keys: impl FnOnce() -> bool) -> Way {
+/// `terminal`: the focused program, which offers no text field, takes text as key presses.
+pub fn way(now: Moment, terminal: bool) -> Way {
     if now.secret || now.moved {
         Way::Nowhere
     } else if now.field {
@@ -39,98 +37,51 @@ pub fn way(now: Moment, takes_keys: impl FnOnce() -> bool) -> Way {
         } else {
             Way::Field
         }
-    } else if !now.had_field && !now.other_window && takes_keys() {
+    } else if !now.had_field && !now.other_window && terminal {
         Way::Keys
     } else {
         Way::Nowhere
     }
 }
 
-/// Whether the focused program, which offers no text field, takes text as key presses: a terminal does. `app` is the
-/// window's app id. X11 programs do not count: XWayland reads the virtual keyboard's keys with its own key map, and
-/// letters arrive as digits and punctuation.
-pub fn takes_keys(app: &str) -> bool {
-    is_terminal(app, &data_folders())
+/// Whether the app shows text that is not final yet. libcosmic's text fields and COSMIC Terminal take such text and
+/// draw nothing; other toolkits draw it at the cursor. No app has the focus while a launcher or the panel has it.
+pub fn draws_live_text(app: &str) -> bool {
+    !app.is_empty() && !is_cosmic(app)
 }
 
-/// Terminals that may run without a desktop entry, as an unpacked download does.
-const TERMINALS: [&str; 6] = [
-    "kitty",
-    "Alacritty",
-    "foot",
-    "org.wezfurlong.wezterm",
-    "com.mitchellh.ghostty",
-    "com.system76.CosmicTerm",
-];
-
-fn data_folders() -> Vec<PathBuf> {
-    let home = std::env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| Path::new(&h).join(".local/share")));
-    let system = std::env::var_os("XDG_DATA_DIRS").unwrap_or_else(|| "/usr/local/share:/usr/share".into());
-    home.into_iter().chain(std::env::split_paths(&system)).collect()
-}
-
-/// Whether the desktop entry of this app, found by its file name or window class, calls it a terminal.
-fn is_terminal(app: &str, data: &[PathBuf]) -> bool {
-    if app.is_empty() {
-        return false;
-    }
-    if TERMINALS.contains(&app) {
-        return true;
-    }
-    let entries = data
-        .iter()
-        .filter_map(|d| std::fs::read_dir(d.join("applications")).ok())
-        .flatten()
-        .filter_map(Result::ok)
-        .map(|f| f.path())
-        .filter(|p| p.extension().is_some_and(|e| e == "desktop"));
-    for path in entries {
-        let Ok(entry) = std::fs::read_to_string(&path) else {
-            continue;
-        };
-        // Only the program's own group: actions further down have keys of their own.
-        let lines = || {
-            entry
-                .lines()
-                .skip_while(|l| l.trim() != "[Desktop Entry]")
-                .skip(1)
-                .take_while(|l| !l.starts_with('['))
-        };
-        let value = |key: &str| lines().find_map(|l| l.strip_prefix(key)?.trim_start().strip_prefix('='));
-        let named = path.file_stem().is_some_and(|n| n.eq_ignore_ascii_case(app))
-            || value("StartupWMClass").is_some_and(|c| c.trim().eq_ignore_ascii_case(app));
-        if named && value("Categories").is_some_and(|c| c.split(';').any(|c| c.trim() == "TerminalEmulator")) {
-            return true;
-        }
-    }
-    false
+/// Whether the app is known to be made with COSMIC's toolkit.
+pub fn is_cosmic(app: &str) -> bool {
+    [
+        "com.system76.",
+        "dev.kuiperbelt.",
+        "io.github.prestonbrown.cosmic",
+        "io.github.cosmic_utils.",
+    ]
+    .iter()
+    .any(|p| app.starts_with(p))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const YES: fn() -> bool = || true;
-    const NO: fn() -> bool = || false;
-
     #[test]
     fn without_a_text_field_only_programs_that_take_keys_get_them() {
         let none = Moment::default();
-        assert_eq!(way(none, NO), Way::Nowhere, "a message list, a web page");
-        assert_eq!(way(none, YES), Way::Keys, "a terminal");
+        assert_eq!(way(none, false), Way::Nowhere, "a message list, a web page");
+        assert_eq!(way(none, true), Way::Keys, "a terminal");
         let lost = Moment {
             had_field: true,
             ..none
         };
-        assert_eq!(way(lost, YES), Way::Nowhere, "the field went away");
+        assert_eq!(way(lost, true), Way::Nowhere, "the field went away");
         let switched = Moment {
             other_window: true,
             tapped_here: true,
             ..none
         };
-        assert_eq!(way(switched, YES), Way::Nowhere, "keys stay out of another window");
+        assert_eq!(way(switched, true), Way::Nowhere, "keys stay out of another window");
     }
 
     #[test]
@@ -140,45 +91,28 @@ mod tests {
             had_field: true,
             ..Moment::default()
         };
-        assert_eq!(way(field, NO), Way::Field);
+        assert_eq!(way(field, false), Way::Field);
         let other = Moment {
             other_window: true,
             ..field
         };
-        assert_eq!(way(other, NO), Way::Nowhere);
+        assert_eq!(way(other, false), Way::Nowhere);
         let chosen = Moment {
             tapped_here: true,
             ..other
         };
-        assert_eq!(way(chosen, NO), Way::Field, "the user went there and tapped");
-        assert_eq!(way(Moment { moved: true, ..chosen }, NO), Way::Nowhere);
-        assert_eq!(way(Moment { secret: true, ..field }, YES), Way::Nowhere);
+        assert_eq!(way(chosen, false), Way::Field, "the user went there and tapped");
+        assert_eq!(way(Moment { moved: true, ..chosen }, false), Way::Nowhere);
+        assert_eq!(way(Moment { secret: true, ..field }, true), Way::Nowhere);
     }
 
     #[test]
-    fn a_terminal_is_known_by_its_desktop_entry() {
-        let dir = tempfile::tempdir().unwrap();
-        let apps = dir.path().join("applications");
-        std::fs::create_dir(&apps).unwrap();
-        let write = |name: &str, text: &str| std::fs::write(apps.join(name), text).unwrap();
-        write(
-            "org.example.Term.desktop",
-            "[Desktop Entry]\nCategories=System;TerminalEmulator;\n",
-        );
-        write(
-            "snap_term.desktop",
-            "[Desktop Entry]\nStartupWMClass=term2\nCategories=TerminalEmulator;\n",
-        );
-        write(
-            "org.example.Mail.desktop",
-            "[Desktop Entry]\nCategories=Email;\n[Desktop Action x]\nCategories=TerminalEmulator;\n",
-        );
-        let data = [dir.path().to_path_buf()];
-        assert!(is_terminal("org.example.Term", &data));
-        assert!(is_terminal("Term2", &data), "by its window class");
-        assert!(!is_terminal("org.example.Mail", &data));
-        assert!(!is_terminal("unknown", &data));
-        assert!(!is_terminal("", &data));
-        assert!(is_terminal("kitty", &[]));
+    fn cosmic_apps_need_the_bubble() {
+        assert!(!draws_live_text("com.system76.CosmicTerm"));
+        assert!(!draws_live_text("io.github.prestonbrown.cosmic_ext_contacts"));
+        assert!(!draws_live_text("dev.kuiperbelt.Contacts"));
+        assert!(draws_live_text("kitty"));
+        assert!(draws_live_text("libreoffice-writer"));
+        assert!(!draws_live_text(""), "a launcher or the panel");
     }
 }

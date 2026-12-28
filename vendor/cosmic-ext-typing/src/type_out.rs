@@ -1,15 +1,7 @@
-//! Types text with a virtual keyboard, for windows that offer no text input.
+//! Key maps for typing any text with a virtual keyboard, into windows that offer no text field.
 
 use std::fs::File;
 use std::io::{self, Write};
-use std::os::fd::AsFd;
-use std::time::Duration;
-
-use wayland_client::protocol::wl_seat::WlSeat;
-use wayland_client::{Connection, Dispatch, EventQueue};
-use wayland_protocols_misc::zwp_virtual_keyboard_v1::client::{
-    zwp_virtual_keyboard_manager_v1::ZwpVirtualKeyboardManagerV1, zwp_virtual_keyboard_v1::ZwpVirtualKeyboardV1,
-};
 
 /// Keycodes of ordinary printing keys. Chromium acts on the keycodes of Escape, BackSpace, Tab and Return whatever
 /// they are mapped to.
@@ -17,21 +9,27 @@ fn slots() -> impl Iterator<Item = u32> {
     (10..=21).chain(24..=35).chain(38..=49).chain(51..=61)
 }
 
-/// The text in parts that each fit on one key map, with the characters of that map.
-fn parts(text: &str) -> Vec<(Vec<char>, &str)> {
+/// The text in parts that each fit on one key map.
+pub fn parts(text: &str) -> Vec<Part<'_>> {
     let room = slots().count();
     let (mut out, mut chars, mut from) = (vec![], Vec::new(), 0);
     for (i, c) in text.char_indices() {
         if !chars.contains(&c) {
             if chars.len() == room {
-                out.push((std::mem::take(&mut chars), &text[from..i]));
+                out.push(Part {
+                    text: &text[from..i],
+                    chars: std::mem::take(&mut chars),
+                });
                 from = i;
             }
             chars.push(c);
         }
     }
     if from < text.len() {
-        out.push((chars, &text[from..]));
+        out.push(Part {
+            text: &text[from..],
+            chars,
+        });
     }
     out
 }
@@ -52,41 +50,25 @@ fn keymap(chars: &[char]) -> String {
     )
 }
 
-pub fn type_text<S>(
-    conn: &Connection,
-    queue: &mut EventQueue<S>,
-    state: &mut S,
-    manager: &ZwpVirtualKeyboardManagerV1,
-    seat: &WlSeat,
-    text: &str,
-) -> io::Result<()>
-where
-    S: Dispatch<ZwpVirtualKeyboardV1, ()> + 'static,
-{
-    let keyboard = manager.create_virtual_keyboard(seat, &queue.handle(), ());
-    let mut time = 0;
-    for (chars, part) in parts(text) {
-        let map = keymap(&chars);
+/// A key map that has only the characters of a text.
+pub struct Part<'a> {
+    pub text: &'a str,
+    chars: Vec<char>,
+}
+
+impl Part<'_> {
+    /// The map in a file, and its length.
+    pub fn map(&self) -> io::Result<(File, u32)> {
+        let map = keymap(&self.chars);
         let mut file = File::from(rustix::fs::memfd_create("keymap", rustix::fs::MemfdFlags::CLOEXEC)?);
         file.write_all(map.as_bytes())?;
-        keyboard.keymap(1, file.as_fd(), map.len() as u32);
-        queue.roundtrip(state).map_err(io::Error::other)?;
-        for c in part.chars() {
-            let Some(code) = chars.iter().position(|x| *x == c).and_then(|i| slots().nth(i)) else {
-                continue;
-            };
-            // A Wayland key is the X keycode less 8.
-            keyboard.key(time, code - 8, 1);
-            keyboard.key(time + 1, code - 8, 0);
-            time += 2;
-            conn.flush().map_err(io::Error::other)?;
-            std::thread::sleep(Duration::from_millis(1));
-        }
-        queue.roundtrip(state).map_err(io::Error::other)?;
+        Ok((file, map.len() as u32))
     }
-    keyboard.destroy();
-    queue.roundtrip(state).map_err(io::Error::other)?;
-    Ok(())
+    pub fn key(&self, c: char) -> Option<u32> {
+        let at = self.chars.iter().position(|x| *x == c)?;
+        // A Wayland key is the X keycode less 8.
+        slots().nth(at).map(|k| k - 8)
+    }
 }
 
 #[cfg(test)]
@@ -95,14 +77,14 @@ mod tests {
 
     #[test]
     fn a_text_with_many_characters_is_split_between_key_maps() {
-        assert_eq!(parts("aba"), [(vec!['a', 'b'], "aba")]);
-        assert_eq!(parts(""), []);
+        assert_eq!(parts("aba")[0].chars, ['a', 'b']);
+        assert!(parts("").is_empty());
         // 47 keys: ten digits, 26 letters and 11 Greek letters fill one map; the next letter needs a second.
         let first = "0123456789abcdefghijklmnopqrstuvwxyzαβγδεζηθικλ";
         let got = parts("0123456789abcdefghijklmnopqrstuvwxyzαβγδεζηθικλaμa");
         assert_eq!(got.len(), 2);
-        assert_eq!(got[0].1, format!("{first}a"));
-        assert_eq!(got[1], (vec!['μ', 'a'], "μa"));
+        assert_eq!(got[0].text, format!("{first}a"));
+        assert_eq!((got[1].chars.as_slice(), got[1].text), (&['μ', 'a'][..], "μa"));
     }
 
     #[test]

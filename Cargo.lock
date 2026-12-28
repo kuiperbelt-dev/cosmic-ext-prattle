@@ -990,7 +990,7 @@ name = "cosmic-ext-prattle"
 version = "0.2.3"
 dependencies = [
  "cosmic-ext-new-id",
- "cosmic-protocols",
+ "cosmic-ext-typing",
  "cosmic-shortcuts",
  "dictation-core",
  "i18n-embed",
@@ -1003,6 +1003,20 @@ dependencies = [
  "tempfile",
  "tokio",
  "transcribe-cpp",
+ "xkbcommon 0.8.0",
+]
+
+[[package]]
+name = "cosmic-ext-typing"
+version = "0.1.0"
+dependencies = [
+ "cosmic-protocols",
+ "libc",
+ "rustix 1.1.6",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "unicode-segmentation",
  "wayland-client",
  "wayland-protocols",
  "wayland-protocols-misc",
