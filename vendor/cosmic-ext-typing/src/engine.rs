@@ -64,10 +64,12 @@ pub enum Act {
     Put(String),
     /// Presses Left this often.
     Left(u32),
-    /// Asks the app of snippet `of` for its text.
+    /// Asks the app of snippet `of` for its text. `ending`: what was typed after the abbreviation, for one that
+    /// waits for the end of the word.
     Want {
         request: u64,
         of: usize,
+        ending: String,
     },
     Used(usize),
 }
@@ -375,7 +377,9 @@ impl Engine {
         let back = m.text.as_ref().map_or(0, |(_, back)| *back);
         let back = if self.is_in(&m) { back } else { 0 };
         self.typed.clear();
-        if m.goes_on {
+        // With an empty text the app puts the ending in itself, after a text that comes later.
+        let later = m.text.as_ref().is_some_and(|(t, _)| t.is_empty());
+        if m.goes_on && !later {
             // The space belongs behind the text, not where the cursor goes.
             self.acts.push(Act::Mods(self.mods));
             self.pass(m.key);
@@ -446,9 +450,16 @@ impl Engine {
                     let s = &self.snippets[of];
                     let text = s.text.clone().map(|t| (t, s.back));
                     if text.is_none() {
+                        let ending = match &i {
+                            Input::Key {
+                                said: Said::Text(t), ..
+                            } if goes_on => t.clone(),
+                            _ => String::new(),
+                        };
                         self.acts.push(Act::Want {
                             request: self.requests,
                             of,
+                            ending,
                         });
                     }
                     self.since = now;
@@ -818,7 +829,7 @@ mod tests {
         d.e.set_snippets(vec![ask]);
         d.types(";tdx", 20);
         let request = d.acts.iter().find_map(|a| match a {
-            Act::Want { request, of: 0 } => Some(*request),
+            Act::Want { request, of: 0, .. } => Some(*request),
             _ => None,
         });
         assert_eq!(d.text, ";t", "held back until the answer");
@@ -826,6 +837,23 @@ mod tests {
         d.e.answer(request.unwrap(), Some(("Dec 27 ()".into(), 1)), d.now);
         d.wait(200);
         assert_eq!((d.text.as_str(), d.back), ("Dec 27 ()x", 1));
+        // An empty text: the app asks the user first, and puts in the space itself.
+        let mut d = Desk::new(false, &[]);
+        d.e.set_snippets(vec![Snippet {
+            abbreviation: "td".into(),
+            when: When::AfterWord,
+            ..Snippet::default()
+        }]);
+        d.types("td ", 20);
+        let ending = d.acts.iter().find_map(|a| match a {
+            Act::Want { ending, .. } => Some(ending.clone()),
+            _ => None,
+        });
+        assert_eq!(ending.as_deref(), Some(" "));
+        d.e.answer(1, Some((String::new(), 0)), d.now);
+        d.types("x", 200);
+        assert_eq!(d.text, "x");
+        assert_eq!(d.pressed(), d.released());
         // No answer: the letters stay.
         for late in [false, true] {
             let mut d = Desk::new(false, &[]);

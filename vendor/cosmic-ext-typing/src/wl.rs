@@ -359,15 +359,17 @@ fn other(e: impl std::fmt::Display) -> io::Error {
     io::Error::other(e.to_string())
 }
 
-/// `text` in pieces of at most `most` bytes.
+/// `text` in pieces of at most `most` bytes, one of them at least: an empty text still completes a deletion.
 fn pieces(mut text: &str, most: usize) -> Vec<&str> {
     let mut out = Vec::new();
-    while !text.is_empty() {
+    loop {
         let (piece, rest) = text.split_at(text.floor_char_boundary(most));
         out.push(piece);
         text = rest;
+        if text.is_empty() {
+            return out;
+        }
     }
-    out
 }
 
 impl Desktop {
@@ -837,7 +839,7 @@ impl Desktop {
     }
 
     /// Does what the engine says, until it says no more. `want` and `used` are for the apps.
-    pub fn obey(&mut self, mut want: impl FnMut(u64, usize), mut used: impl FnMut(usize)) -> io::Result<()> {
+    pub fn obey(&mut self, mut want: impl FnMut(u64, usize, String), mut used: impl FnMut(usize)) -> io::Result<()> {
         loop {
             let acts = self.wl.engine.acts();
             if acts.is_empty() {
@@ -882,7 +884,7 @@ impl Desktop {
                         }
                         self.wrote();
                     }
-                    Act::Want { request, of } => want(request, of),
+                    Act::Want { request, of, ending } => want(request, of, ending),
                     Act::Used(of) => used(of),
                 }
             }
@@ -1130,7 +1132,7 @@ mod tests {
     fn long_texts_are_cut_between_letters() {
         assert_eq!(pieces("abcde", 2), ["ab", "cd", "e"]);
         assert_eq!(pieces("aüü", 4), ["aü", "ü"]);
-        assert!(pieces("", 4).is_empty());
+        assert_eq!(pieces("", 4), [""], "the deletion before it still takes effect");
     }
 
     #[test]

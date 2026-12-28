@@ -175,11 +175,16 @@ pub enum Line {
     },
     LetGo,
     /// An abbreviation was typed whose text the app makes. Answer with `Ask::Text` within a second.
+    /// An empty text takes the abbreviation away and leaves out what was typed after it. The app can then ask the
+    /// user something, and put its text and the `ending` in with `Ask::Insert`.
     Wanted {
         request: u64,
         id: u32,
         app: String,
         terminal: bool,
+        /// What was typed after an abbreviation that waits for the end of the word.
+        #[serde(default)]
+        ending: String,
     },
     /// A snippet went in.
     Used {

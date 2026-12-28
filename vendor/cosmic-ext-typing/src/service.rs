@@ -243,9 +243,11 @@ impl Service {
 
     fn obey(&mut self) -> io::Result<()> {
         let (mut wanted, mut used) = (Vec::new(), Vec::new());
-        self.desk
-            .obey(|request, of| wanted.push((request, of)), |of| used.push(of))?;
-        for (request, of) in wanted {
+        self.desk.obey(
+            |request, of, ending| wanted.push((request, of, ending)),
+            |of| used.push(of),
+        )?;
+        for (request, of, ending) in wanted {
             let state = self.desk.wl.field_state();
             if let Some((app, id)) = self.shared.get(of).map(|(app, s)| (*app, s.id)) {
                 let (app_id, terminal) = (state.app, state.terminal);
@@ -254,6 +256,7 @@ impl Service {
                     id,
                     app: app_id,
                     terminal,
+                    ending,
                 };
                 self.tell(app, &line);
             }
