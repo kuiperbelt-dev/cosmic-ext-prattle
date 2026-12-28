@@ -1,4 +1,4 @@
-//! Counts how often the service ended badly, over its restarts.
+//! Counts how often the service ended badly, over its restarts within one login.
 
 use std::ffi::CString;
 use std::os::unix::ffi::OsStrExt;
@@ -17,10 +17,12 @@ pub struct Ends {
 }
 
 impl Ends {
-    pub fn new(socket: &Path) -> Ends {
+    /// `session`: of the login. The folder of the socket can outlive it.
+    pub fn new(socket: &Path, session: &str) -> Ends {
+        let session: String = session.chars().filter(char::is_ascii_alphanumeric).collect();
         Ends {
-            running: socket.with_extension("running"),
-            bad: socket.with_extension("ends"),
+            running: socket.with_extension(format!("{session}.running")),
+            bad: socket.with_extension(format!("{session}.ends")),
         }
     }
 
@@ -77,7 +79,7 @@ mod tests {
     #[test]
     fn the_keyboard_is_left_alone_after_three_bad_ends() {
         let dir = tempfile::tempdir().unwrap();
-        let e = Ends::new(&dir.path().join("x.sock"));
+        let e = Ends::new(&dir.path().join("x.sock"), "2");
         assert!(!e.begin(1000), "the first start");
         e.ended_well();
         assert!(!e.begin(5000));

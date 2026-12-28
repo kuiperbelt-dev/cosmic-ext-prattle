@@ -25,7 +25,7 @@ use wayland_protocols::ext::idle_notify::v1::client::{
 use wayland_protocols::wp::text_input::zv3::client::zwp_text_input_v3::{ContentHint, ContentPurpose};
 use wayland_protocols_misc::{
     zwp_input_method_v2::client::{
-        zwp_input_method_keyboard_grab_v2::{self as grab, ZwpInputMethodKeyboardGrabV2},
+        zwp_input_method_keyboard_grab_v2::{Event as GrabEvent, ZwpInputMethodKeyboardGrabV2},
         zwp_input_method_manager_v2::ZwpInputMethodManagerV2,
         zwp_input_method_v2::{self as im, ZwpInputMethodV2},
     },
@@ -40,7 +40,7 @@ use crate::focus::{Windows, is_cosmic};
 use crate::proto::{Before, FieldState};
 use crate::target::Kind;
 use crate::type_out::parts;
-use crate::{guard, log};
+use crate::{grab, guard, log};
 
 const BACKSPACE: u32 = 14;
 const LEFT_SHIFT: u32 = 42;
@@ -639,7 +639,7 @@ impl Desktop {
         Ok(())
     }
 
-    fn take(&mut self) {
+    fn take(&mut self) -> io::Result<()> {
         if self.grab.is_none()
             && let Some(method) = &self.method
         {
@@ -649,20 +649,21 @@ impl Desktop {
             self.wl.mods = [0; 4];
             (self.wl.mods_known, self.wl.held_before) = (false, 0);
             (self.wl.seat_mods, self.shown_mods) = ([0; 4], [0; 4]);
-            self.grab = Some(method.grab_keyboard(&self.queue.handle(), ()));
+            let data = self.queue.handle().make_data::<ZwpInputMethodKeyboardGrabV2, _>(());
+            self.grab = Some(grab::take(&self.conn, method, data).map_err(other)?);
         }
+        Ok(())
     }
 
-    /// Gives the keyboard back when nobody wants it any more. A key that is on its way here at that moment is lost, and
-    /// a lost release would leave a program with Shift held. So all keys have to be up, and the user has to pause.
+    /// Gives the keyboard back when nobody wants it any more, all keys are up and the user pauses.
     pub fn settle(&mut self) -> io::Result<()> {
         self.look_for_mouse()?;
         if self.has_reason() {
-            self.take();
+            self.take()?;
         } else if self.gives_back().is_some_and(|t| Instant::now() >= t)
             && let Some(g) = self.grab.take()
         {
-            g.release();
+            grab::give_back(&self.conn, &g).map_err(other)?;
             self.mods_sync = None;
         }
         Ok(())
@@ -736,7 +737,7 @@ impl Desktop {
 
     /// Has all keys come here first and learns which modifiers are down, before `type_keys` and `left`.
     pub fn prepare_typing(&mut self) -> io::Result<()> {
-        self.take();
+        self.take()?;
         self.roundtrip()
     }
 
@@ -856,7 +857,14 @@ impl Desktop {
                     return Ok(());
                 };
                 match a {
-                    Act::Key { time, code, down } => forward.key(time, code, down.into()),
+                    Act::Key { time, code, down } => {
+                        let pass_on = || forward.key(time, code, down.into());
+                        match &self.method {
+                            // It came while the keyboard was given back.
+                            Some(m) if self.grab.is_none() => grab::lend(&self.conn, m, pass_on).map_err(other)?,
+                            _ => pass_on(),
+                        }
+                    }
                     Act::Mods(m) => self.shown_mods = m,
                     Act::Erase(n) => press(&forward, BACKSPACE, n as u32),
                     Act::Left(n) => press(&forward, LEFT, n),
@@ -972,7 +980,7 @@ impl Dispatch<ZwpInputMethodKeyboardGrabV2, ()> for Wl {
     fn event(
         s: &mut Self,
         _: &ZwpInputMethodKeyboardGrabV2,
-        e: grab::Event,
+        e: GrabEvent,
         _: &(),
         _: &Connection,
         _: &QueueHandle<Self>,
@@ -981,7 +989,7 @@ impl Dispatch<ZwpInputMethodKeyboardGrabV2, ()> for Wl {
         let Some(forward) = &s.forward else { return };
         let now = Instant::now();
         match e {
-            grab::Event::Keymap { format, fd, size } => {
+            GrabEvent::Keymap { format, fd, size } => {
                 if !s.shares_map {
                     forward.keymap(format.into(), fd.as_fd(), size);
                 }
@@ -1001,7 +1009,7 @@ impl Dispatch<ZwpInputMethodKeyboardGrabV2, ()> for Wl {
                 }
                 s.update_engine();
             }
-            grab::Event::Key { time, key, state, .. } => {
+            GrabEvent::Key { time, key, state, .. } => {
                 let down = state == WEnum::Value(KeyState::Pressed);
                 (s.last_key, s.stirred) = (now, false);
                 if down {
@@ -1032,7 +1040,7 @@ impl Dispatch<ZwpInputMethodKeyboardGrabV2, ()> for Wl {
                     s.set_mods([s.held(), s.mods[1], s.mods[2], s.mods[3]]);
                 }
             }
-            grab::Event::Modifiers {
+            GrabEvent::Modifiers {
                 mods_depressed,
                 mods_latched,
                 mods_locked,
@@ -1048,7 +1056,7 @@ impl Dispatch<ZwpInputMethodKeyboardGrabV2, ()> for Wl {
                 }
                 s.set_mods([s.held(), mods_latched, mods_locked, group]);
             }
-            grab::Event::RepeatInfo { rate, delay } => {
+            GrabEvent::RepeatInfo { rate, delay } => {
                 let never = rate <= 0;
                 s.engine.set_repeat(if never { u32::MAX } else { delay.max(1) as u32 });
             }

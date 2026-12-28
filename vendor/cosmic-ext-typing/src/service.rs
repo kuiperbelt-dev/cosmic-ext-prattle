@@ -579,7 +579,7 @@ pub fn serve() -> io::Result<()> {
     if !successor.is_newer_than(COPY) {
         successor.arrived();
     }
-    let ends = Ends::new(&socket);
+    let ends = Ends::new(&socket, &std::env::var("XDG_SESSION_ID").unwrap_or_default());
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
     let keyboard_off = ends.begin(now.as_secs());
     ends.count_signals_as_good();
