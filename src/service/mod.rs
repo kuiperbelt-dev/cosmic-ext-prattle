@@ -1,14 +1,13 @@
-//! `serve`: the resident service. One thread owns the desktop connection (`input`), one takes clients on the socket,
+//! `serve`: the resident service. One thread runs a dictation (`input`) and has the text put in (`hand`), one takes clients on the socket,
 //! and libcosmic draws the bubble (`bubble`). The models live in a process of their own (`worker`, `hear`).
 
 mod bubble;
 mod cores;
-mod focus;
+mod hand;
 mod hear;
 mod input;
 mod models;
 mod target;
-mod typing;
 mod worker;
 
 use std::os::unix::net::UnixStream;
@@ -109,9 +108,8 @@ pub fn serve() -> Result<(), Box<dyn std::error::Error>> {
         watchers: Mutex::default(),
         kept: Mutex::default(),
     });
-    let (inbox, received, woken) = Inbox::new()?;
-    let mut service = Service::connect(config, Worker::new(inbox.clone()), out)?;
-    focus::watch();
+    let (inbox, received) = Inbox::new();
+    let mut service = Service::new(config, Worker::new(inbox.clone()), out, inbox.clone());
     std::thread::spawn(move || {
         for client in listener.incoming().filter_map(Result::ok) {
             let inbox = inbox.clone();
@@ -137,7 +135,7 @@ pub fn serve() -> Result<(), Box<dyn std::error::Error>> {
         }
     });
     std::thread::spawn(move || {
-        let status = match service.run(received, woken) {
+        let status = match service.run(received) {
             Ok(()) => 0,
             Err(e) => {
                 log(format!("stopped: {e}"));

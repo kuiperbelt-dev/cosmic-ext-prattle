@@ -103,6 +103,7 @@ pub fn trouble(t: Trouble) -> String {
         Trouble::Failed => fl!("trouble-failed"),
         Trouble::StillStarting => fl!("trouble-starting"),
         Trouble::Blocked => fl!("trouble-blocked"),
+        Trouble::KeyboardOff => fl!("trouble-keyboard-off"),
         Trouble::NoMicrophone => fl!("trouble-no-microphone"),
         Trouble::Silent => fl!("trouble-silent"),
         Trouble::PasswordField => fl!("trouble-password"),
