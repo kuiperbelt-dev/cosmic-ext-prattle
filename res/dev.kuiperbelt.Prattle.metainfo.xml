@@ -66,7 +66,7 @@
   </provides>
 
   <releases>
-    <release version="0.2.3" date="2026-12-26">
+    <release version="0.2.3" date="2026-12-27">
       <description>
         <p>In a wide window, About opens beside the settings. About has a link to send feedback.</p>
         <p>Prattle has a new icon and a new app ID. Your settings and words come along.</p>
