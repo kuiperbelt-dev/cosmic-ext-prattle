@@ -345,15 +345,12 @@ fn shortcut(w: &Window) -> Element<'_, Message> {
 fn words(w: &Window) -> Element<'_, Message> {
     let space = theme::spacing();
     // COSMIC Settings' head of a page inside a page: the way back, then the title.
-    let back = widget::button::icon(widget::icon::from_name("go-previous-symbolic"))
-        .extra_small()
+    let back = widget::button::text(NAME)
+        .leading_icon(widget::icon::from_name("go-previous-symbolic").size(16))
         .padding(0)
-        .label(NAME)
-        .spacing(4)
-        .class(theme::Button::Link)
         .on_press(Message::Page(Page::Main));
     let head = widget::Column::new()
-        .spacing(6)
+        .spacing(space.space_xxxs)
         .push(back)
         .push(text::title3(fl!("words")));
     let add = widget::Row::new()
