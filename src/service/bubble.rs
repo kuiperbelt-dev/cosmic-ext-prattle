@@ -23,13 +23,17 @@ use crate::config::Config;
 use crate::ipc::{self, Event, Request, Trouble};
 use crate::{APP_ID, fl, meter};
 
-const HEIGHT: u32 = 44;
 const NARROW: u32 = 96;
 const WIDE: u32 = 560;
 /// With the hint how to stop, and the two buttons.
 const LATCHED: u32 = 460;
 const LATCHED_WIDE: u32 = 860;
 const MARGIN: i32 = 56;
+
+/// The bubble's height: room around the theme's buttons, and never lower than 44.
+fn height() -> u32 {
+    (u32::from(theme::spacing().space_l) + 12).max(44)
+}
 /// About this many characters fit in the wide bubble. The end of a longer text is shown.
 const FITS: usize = 62;
 /// How long a message stays.
@@ -142,11 +146,11 @@ impl Bubble {
                 bottom: MARGIN,
                 ..IcedMargin::default()
             },
-            size: Some((Some(width), Some(HEIGHT))),
+            size: Some((Some(width), Some(height()))),
             exclusive_zone: 0,
             size_limits: Limits::NONE,
         });
-        let r = HEIGHT / 2;
+        let r = height() / 2;
         let round = CornerRadius {
             top_left: r,
             top_right: r,
@@ -406,7 +410,7 @@ impl Application for Bubble {
                     border: cosmic::iced::Border {
                         color: c.bg_divider().into(),
                         width: 1.0,
-                        radius: (HEIGHT as f32 / 2.0).into(),
+                        radius: (height() as f32 / 2.0).into(),
                     },
                     ..Default::default()
                 }
