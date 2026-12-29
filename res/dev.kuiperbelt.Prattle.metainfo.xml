@@ -6,7 +6,7 @@
   <project_license>GPL-3.0-or-later</project_license>
 
   <name>Prattle</name>
-  <summary>Talk instead of typing, in any app</summary>
+  <summary>Voice typing in any app, private and offline</summary>
 
   <developer id="io.github.prestonbrown">
     <name>Preston Brown</name>
