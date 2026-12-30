@@ -66,6 +66,14 @@
   </provides>
 
   <releases>
+    <release version="0.2.5" date="2026-12-30">
+      <description>
+        <ul>
+          <li>Buttons and spacing follow the density set in COSMIC</li>
+          <li>Problems are written to the system log</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.2.4" date="2026-12-28">
       <description>
         <ul>

@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.5 (not released yet)
+## 0.2.5 (2026-12-30)
 
 - Buttons and spacing follow the density set in COSMIC.
 - Problems are written to the system log.

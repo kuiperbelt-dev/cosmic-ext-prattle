@@ -991,7 +991,7 @@ version = "0.1.0"
 
 [[package]]
 name = "cosmic-ext-prattle"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "cosmic-ext-log",
  "cosmic-ext-new-id",
