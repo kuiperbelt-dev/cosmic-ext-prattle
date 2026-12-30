@@ -6,6 +6,7 @@ license = "GPL-3.0-or-later"
 publish = false
 
 [dependencies]
+cosmic-ext-log = { path = "../../vendor/cosmic-ext-parts/log" }
 sha2 = "0.10"
 transcribe-cpp = { version = "0.6.0", default-features = false, features = ["vulkan"] }
 ureq = "3"

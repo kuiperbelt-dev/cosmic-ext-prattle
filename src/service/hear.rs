@@ -10,7 +10,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
 
 use dictation_core::engine::{self, Engine, Said};
-use dictation_core::{log, pieces, spoken, words::Words};
+use dictation_core::{pieces, spoken, words::Words};
 use serde::{Deserialize, Serialize};
 
 use crate::config::{Config, folders};
@@ -236,7 +236,10 @@ impl<'a> Ear<'a> {
                 // The chosen microphone may be unplugged; the system has another one, perhaps.
                 if self.chosen && self.all.is_empty() && !self.stop.load(SeqCst) {
                     self.chosen = false;
-                    log("the chosen microphone does not record; using the default one");
+                    cosmic_ext_log::warning!(
+                        "microphone-fallback",
+                        "The chosen microphone does not record; using the default one"
+                    );
                     if let Ok(r) = Recorder::start("", self.stop.clone()) {
                         (self.recorder, self.ended) = (r, false)
                     }
@@ -248,7 +251,7 @@ impl<'a> Ear<'a> {
         self.all.extend(&sound);
         if !self.hears && awake(&sound, self.all.len()) {
             self.hears = true;
-            log(format!("hears after {} ms", self.began.elapsed().as_millis()));
+            cosmic_ext_log::debug!("hearing", "Hears after {} ms", self.began.elapsed().as_millis());
             tell(Heard::Hearing);
         }
         self.sounded |= sound.iter().any(|s| s.abs() >= SILENCE);
@@ -449,13 +452,14 @@ impl<W: Send + 'static> Writing<W> {
             ear.look_at = long + pieces::wait(self.began.elapsed());
             return None;
         };
-        log(format!(
+        cosmic_ext_log::debug!(
+            "piece-written",
             "{:.1} of {:.1} s of sound are whole sentences, written in {} ms on {}",
             cut.at as f32 / RATE as f32,
             long as f32 / RATE as f32,
             self.began.elapsed().as_millis(),
             said.place
-        ));
+        );
         let text = polish(&cut.text, ear.cut, config, words);
         ear.cut_off(cut.at);
         tell(Heard::Piece(text));
@@ -501,7 +505,7 @@ fn listen<M: Models>(
     let mut ear = match Ear::open(e, &config.microphone, stop) {
         Ok(r) => r,
         Err(err) => {
-            log(format!("the recorder did not start: {err}"));
+            cosmic_ext_log::error!("recorder-failed", "The recorder did not start: {:?}", err.kind());
             return tell(Heard::Trouble(Trouble::NoMicrophone));
         }
     };
@@ -520,8 +524,8 @@ fn listen<M: Models>(
     while !ear.over() {
         let place = match e.place(on_cpu) {
             Some(Ok(p)) => p,
-            Some(Err(why)) => {
-                log(why);
+            Some(Err(_)) => {
+                cosmic_ext_log::error!("models-failed", "The speech models failed");
                 return tell(Heard::Trouble(Trouble::ModelsFailed));
             }
             None => {
@@ -555,8 +559,8 @@ fn listen<M: Models>(
                     let mark = (fed >= ear.all.len()).then(|| count(&heard));
                     match Writing::begin(e, &ear, mark) {
                         Ok(w) => writing = Some(w),
-                        Err(why) => {
-                            log(why);
+                        Err(_) => {
+                            cosmic_ext_log::error!("models-failed", "The speech models failed");
                             tell(Heard::Trouble(Trouble::ModelsFailed));
                             return After::Ended;
                         }
@@ -616,10 +620,11 @@ fn listen<M: Models>(
                 }
             }
             if left_out > 0 {
-                log(format!(
-                    "live text left {:.1} s of sound out to keep up",
+                cosmic_ext_log::debug!(
+                    "live-text-skipped",
+                    "Live text left {:.1} s of sound out to keep up",
                     left_out as f32 / RATE as f32
-                ));
+                );
             }
             After::Ended
         });
@@ -633,7 +638,7 @@ fn listen<M: Models>(
             Ok(After::Failed(why)) | Err(why) => (why, false),
         };
         if on_cpu {
-            log(format!("live text failed: {trouble}"));
+            cosmic_ext_log::warning!("live-text-failed", "Live text failed");
             break;
         }
         if place.gpu() {
@@ -642,12 +647,12 @@ fn listen<M: Models>(
             if slow {
                 patience = (patience * 2).max(1);
                 (slowed, wait) = (true, patience);
-                log(format!("live text moves to the CPU: {trouble}"))
+                cosmic_ext_log::debug!("live-text-moved", "Live text moves to the processor: {trouble}")
             } else {
-                e.drop_gpu(&trouble)
+                e.drop_gpu("live text failed")
             }
         } else if e.check_gpu() {
-            log(format!("live text moves to the GPU: {trouble}"));
+            cosmic_ext_log::debug!("live-text-moved", "Live text moves to the graphics card");
         } else {
             on_cpu = true;
         }
@@ -658,8 +663,8 @@ fn listen<M: Models>(
         if ear.due() && writing.is_none() {
             match Writing::begin(e, &ear, None) {
                 Ok(w) => writing = Some(w),
-                Err(why) => {
-                    log(why);
+                Err(_) => {
+                    cosmic_ext_log::error!("models-failed", "The speech models failed");
                     return tell(Heard::Trouble(Trouble::ModelsFailed));
                 }
             }
@@ -699,7 +704,7 @@ fn listen<M: Models>(
         return;
     }
     if ended && !stop.load(SeqCst) && !cut && all.len() < TOO_SHORT {
-        log("the recorder ended by itself");
+        cosmic_ext_log::error!("recorder-ended", "The recorder ended by itself");
         return tell(Heard::Trouble(Trouble::NoMicrophone));
     }
     if all.len() < TOO_SHORT {
@@ -711,17 +716,18 @@ fn listen<M: Models>(
     let t = Instant::now();
     let said = match write(e, &all) {
         Ok(done) => done,
-        Err(why) => {
-            log(why);
+        Err(_) => {
+            cosmic_ext_log::error!("models-failed", "The speech models failed");
             return tell(Heard::Trouble(Trouble::ModelsFailed));
         }
     };
-    log(format!(
+    cosmic_ext_log::debug!(
+        "final-text",
         "{:.1} s of sound, final text in {} ms on {}",
         all.len() as f32 / RATE as f32,
         t.elapsed().as_millis(),
         said.place
-    ));
+    );
     let text = if said.text.is_empty() { last } else { said.text };
     tell(Heard::Final(polish(&text, cut, config, words)));
 }

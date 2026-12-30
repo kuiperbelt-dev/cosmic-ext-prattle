@@ -9,6 +9,8 @@ let go.
 ## Use it in an app
 
 - Ship the program `typing` in the app's own folder, such as `/usr/lib/<app>/typing`.
+- It writes to the system log as `cosmic-ext-typing`. The app needs the shared logging crate in
+  `vendor/cosmic-ext-parts/log`.
 - `client::Client::open` connects to the running service and starts the shipped one if there is none. If the running one
   is older, it makes room at the next quiet moment.
 - `proto.rs` has all requests and events: one JSON object per line.
@@ -16,6 +18,9 @@ let go.
 
 ## What to know
 
+- COSMIC lets one program be the input method. An app that needs to be it for a moment, such as an emoji picker at the
+  text cursor, asks with `Lend`. Snippets and holds rest until it gives the place back, its connection closes, or two
+  minutes are over.
 - With snippets on, every key press passes through the service. It writes none down, and keeps
   the end of the text in memory, as long as the longest abbreviation. In password fields it keeps nothing.
 - An app hears that one of its abbreviations was typed, and whether a space, a letter or an opening bracket is before the
@@ -30,6 +35,9 @@ let go.
 - X11 programs have no text field here. In X11 terminals, a snippet with a character that the keyboard layout lacks stays
   an abbreviation. So does one with an emoji in VS Code, unless it runs with a Wayland text field.
 - An abbreviation cannot end with a letter made with an accent key.
+- Backspace as the very next key after an expansion brings the abbreviation back. Not after Enter, after the mouse was
+  used, after ten seconds, or where the text in front of the cursor is no longer the one put in. By key presses, not for
+  texts of more than 300 characters.
 - The service lets go of the keyboard while the mouse is used, because COSMIC opens no menu otherwise. An abbreviation
   started within about a tenth of a second after that stays as it is.
 

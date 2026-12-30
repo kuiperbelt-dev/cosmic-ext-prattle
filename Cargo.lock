@@ -982,6 +982,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "cosmic-ext-log"
+version = "0.1.0"
+
+[[package]]
 name = "cosmic-ext-new-id"
 version = "0.1.0"
 
@@ -989,6 +993,7 @@ version = "0.1.0"
 name = "cosmic-ext-prattle"
 version = "0.2.4"
 dependencies = [
+ "cosmic-ext-log",
  "cosmic-ext-new-id",
  "cosmic-ext-typing",
  "cosmic-shortcuts",
@@ -1010,6 +1015,7 @@ dependencies = [
 name = "cosmic-ext-typing"
 version = "0.1.0"
 dependencies = [
+ "cosmic-ext-log",
  "cosmic-protocols",
  "libc",
  "rustix 1.1.6",
@@ -1375,6 +1381,7 @@ dependencies = [
 name = "dictation-core"
 version = "0.1.0"
 dependencies = [
+ "cosmic-ext-log",
  "sha2 0.10.9",
  "tempfile",
  "transcribe-cpp",

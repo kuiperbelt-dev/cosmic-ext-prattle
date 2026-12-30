@@ -18,7 +18,7 @@ use crate::engine::one_line;
 use crate::proto::{self, Ask, FieldState, Line, Outcome, PROTOCOL, Request, Snippet};
 use crate::target::{self, Kind};
 use crate::wl::Desktop;
-use crate::{COPY, guard, log};
+use crate::{COPY, guard};
 
 /// How long a text waits for its field: a window switch leaves a moment without one.
 const FIELD_BACK: Duration = Duration::from_millis(500);
@@ -26,6 +26,11 @@ const FIELD_BACK: Duration = Duration::from_millis(500);
 const RETRY: Duration = Duration::from_secs(60);
 /// An app that asks for something is a reason to try, but not more often than this.
 const RETRY_ASKED: Duration = Duration::from_secs(5);
+/// No app borrows the input method's seat for longer than this.
+const LOAN: Duration = Duration::from_secs(120);
+/// After a loan the borrower may need a moment to leave the seat: it is tried this often, for this long.
+const RETURN_EVERY: Duration = Duration::from_millis(50);
+const RETURN_FOR: Duration = Duration::from_secs(3);
 /// Without any app for this long, the service ends.
 const ALONE: Duration = Duration::from_secs(10);
 enum In {
@@ -103,6 +108,13 @@ fn obstacle(field: &FieldState, window: Option<u32>, keys: bool, held: bool) -> 
     }
 }
 
+/// The app that has borrowed the input method's seat.
+struct Loan {
+    app: u32,
+    /// None: the loan ran out, and the service wants its seat back.
+    until: Option<Instant>,
+}
+
 struct Service {
     desk: Desktop,
     inbox: Inbox,
@@ -116,10 +128,15 @@ struct Service {
     /// The app that is being looked up.
     looking_up: Option<String>,
     last_try: Option<Instant>,
+    loan: Option<Loan>,
+    /// The seat is wanted back from a borrower: when to try next, and when to stop trying this often.
+    returning: Option<(Instant, Instant)>,
     successor: Successor,
     alone_since: Option<Instant>,
     retire: bool,
     keyboard_off: bool,
+    /// The log was told that another program is the input method, and not yet that this is over.
+    said_blocked: bool,
 }
 
 impl Service {
@@ -158,11 +175,11 @@ impl Service {
             // It may have read a key.
             self.obey()?;
             if self.retire && self.is_quiet() {
-                log("a newer copy takes over");
+                cosmic_ext_log::debug!("taken-over", "A newer copy takes over");
                 return self.desk.roundtrip();
             }
             if self.alone_since.is_some_and(|t| t.elapsed() >= ALONE) {
-                log("no app is left");
+                cosmic_ext_log::debug!("no-app-left", "No app is left");
                 return self.desk.roundtrip();
             }
             if self.desk.wait(self.deadline(), Some(&woken))? {
@@ -178,6 +195,8 @@ impl Service {
             self.desk.gives_back(),
             self.waiting.front().map(|w| w.until),
             self.last_try.map(|t| t + RETRY),
+            self.loan.as_ref().and_then(|l| l.until),
+            self.returning.map(|(next, _)| next),
             self.alone_since.map(|t| t + ALONE),
         ]
         .into_iter()
@@ -187,7 +206,11 @@ impl Service {
 
     /// Nothing is under way that the end of the service would spoil.
     fn is_quiet(&self) -> bool {
-        self.live.is_none() && self.waiting.is_empty() && self.desk.wl.all_up() && !self.apps.iter().any(|a| a.holds)
+        !self.is_lent()
+            && self.live.is_none()
+            && self.waiting.is_empty()
+            && self.desk.wl.all_up()
+            && !self.apps.iter().any(|a| a.holds)
     }
 
     fn time_passed(&mut self) -> io::Result<()> {
@@ -220,6 +243,14 @@ impl Service {
         if self.last_try.is_some_and(|t| now >= t + RETRY) {
             self.try_for_seat()?;
         }
+        if let Some(l) = &mut self.loan
+            && l.until.is_some_and(|t| now >= t)
+        {
+            l.until = None;
+            cosmic_ext_log::debug!("loan-ended", "The borrowed input method is wanted back");
+            self.take_back();
+        }
+        self.come_back(now)?;
         self.deliver(now)?;
         let state = self.desk.wl.field_state();
         if state != self.told {
@@ -232,11 +263,88 @@ impl Service {
     fn try_for_seat(&mut self) -> io::Result<()> {
         if self.desk.take_seat()? {
             self.last_try = None;
-            log("connected as the input method");
+            if std::mem::take(&mut self.said_blocked) {
+                cosmic_ext_log::info!(
+                    "input-method-free",
+                    "Typing service connected: it is the input method now"
+                );
+            } else {
+                cosmic_ext_log::debug!("connected", "Connected as the input method");
+            }
             self.tell_watching(&Line::Blocked { on: false });
             self.settle()?;
         } else {
             self.last_try = Some(Instant::now());
+        }
+        Ok(())
+    }
+
+    fn is_lent(&self) -> bool {
+        self.loan.as_ref().is_some_and(|l| l.until.is_some())
+    }
+
+    /// Ends what is under way and leaves the input method's seat to an app.
+    fn lend(&mut self, app: u32) -> io::Result<()> {
+        let had = self.desk.has_seat() || self.loan.is_some() || self.returning.is_some();
+        if had && !self.is_lent() {
+            cosmic_ext_log::debug!("lending", "Lending the input method");
+        }
+        self.desk.wl.engine.drain();
+        self.obey()?;
+        while let Some(w) = self.waiting.pop_front() {
+            self.answer(w.app, w.n, Outcome::Blocked);
+        }
+        self.clear_live();
+        // Nobody watches for the shortcut any more, so it counts as let go.
+        let holding: Vec<u32> = self
+            .apps
+            .iter_mut()
+            .filter_map(|a| std::mem::take(&mut a.holds).then_some(a.id))
+            .collect();
+        holding.iter().for_each(|id| self.tell(*id, &Line::LetGo));
+        self.desk.leave_seat()?;
+        (self.last_try, self.returning) = (None, None);
+        // Without the seat before, another program has it, and there is nothing to lend or to get back.
+        if had {
+            self.loan = Some(Loan {
+                app,
+                until: Some(Instant::now() + LOAN),
+            });
+        } else {
+            self.last_try = Some(Instant::now());
+        }
+        Ok(())
+    }
+
+    fn take_back(&mut self) {
+        let now = Instant::now();
+        self.returning = Some((now, now + RETURN_FOR));
+    }
+
+    fn come_back(&mut self, now: Instant) -> io::Result<()> {
+        let Some((next, end)) = self.returning else {
+            return Ok(());
+        };
+        if now < next {
+            return Ok(());
+        }
+        if !self.desk.has_seat() {
+            self.try_for_seat()?;
+        }
+        if self.desk.has_seat() {
+            self.returning = None;
+        } else if now < end {
+            // The quick tries stand in for the slow ones.
+            self.last_try = None;
+            self.returning = Some((now + RETURN_EVERY, end));
+        } else {
+            self.returning = None;
+            self.said_blocked = true;
+            cosmic_ext_log::warning!(
+                "input-method-taken",
+                "Another program kept the input method; trying again"
+            );
+            self.tell_watching(&Line::Blocked { on: true });
         }
         Ok(())
     }
@@ -354,6 +462,9 @@ impl Service {
                 }
                 self.waiting.retain(|w| w.app != id);
                 self.apps.retain(|a| a.id != id);
+                if self.loan.take_if(|l| l.app == id).is_some() {
+                    self.take_back();
+                }
                 if !self.apps.iter().any(|a| a.holds) {
                     self.desk.set_hold(false);
                 }
@@ -392,8 +503,8 @@ impl Service {
 
     /// None: the answer comes later.
     fn request(&mut self, id: u32, n: u64, ask: Ask) -> io::Result<Option<Outcome>> {
-        let wants_seat = !matches!(ask, Ask::Hello { .. } | Ask::Watch | Ask::Retire);
-        if wants_seat && self.last_try.is_some_and(|t| t.elapsed() >= RETRY_ASKED) {
+        let wants_seat = !matches!(ask, Ask::Hello { .. } | Ask::Watch | Ask::Retire | Ask::Lend { .. });
+        if wants_seat && !self.is_lent() && self.last_try.is_some_and(|t| t.elapsed() >= RETRY_ASKED) {
             self.try_for_seat()?;
         }
         let blocked = !self.desk.has_seat();
@@ -412,7 +523,9 @@ impl Service {
                 }
                 let field = Line::Field(self.desk.wl.field_state());
                 self.tell(id, &field);
-                self.tell(id, &Line::Blocked { on: blocked });
+                // A loan is short, and no trouble to tell the user about.
+                let trouble = blocked && self.loan.is_none() && self.returning.is_none();
+                self.tell(id, &Line::Blocked { on: trouble });
                 if self.keyboard_off {
                     self.tell(id, &Line::KeyboardOff);
                 }
@@ -486,6 +599,16 @@ impl Service {
             Ask::Text { request, text, back } => {
                 let text = text.map(|t| (proto::clean(&t), back));
                 self.desk.wl.engine.answer(request, text, Instant::now());
+                done
+            }
+            Ask::Lend { on: true } => {
+                self.lend(id)?;
+                done
+            }
+            Ask::Lend { on: false } => {
+                if self.loan.take_if(|l| l.app == id).is_some() {
+                    self.take_back();
+                }
                 done
             }
             Ask::Retire => {
@@ -573,11 +696,13 @@ fn listen(listener: UnixListener, inbox: Inbox) {
 
 /// Runs until no app is left, a newer copy takes over or the desktop goes away.
 pub fn serve() -> io::Result<()> {
-    let Some((_lock, listener)) = proto::claim()? else {
-        log("already running");
+    let Some((_lock, listener)) = proto::claim().inspect_err(cannot_start)? else {
+        cosmic_ext_log::debug!("already-running", "A typing service is already running");
         return Ok(());
     };
-    let socket = proto::socket_path()?;
+    let socket = proto::socket_path().inspect_err(cannot_start)?;
+    // Standard error is the system log's, or the terminal's; a file of this name is not written.
+    let _ = std::fs::remove_file(socket.with_extension("log"));
     let successor = Successor::new(&socket);
     if !successor.is_newer_than(COPY) {
         successor.arrived();
@@ -587,17 +712,29 @@ pub fn serve() -> io::Result<()> {
     let keyboard_off = ends.begin(now.as_secs());
     ends.count_signals_as_good();
     if keyboard_off {
-        log("ended badly too often; leaving the keyboard alone");
+        cosmic_ext_log::error!(
+            "keyboard-left-alone",
+            "The typing service ended badly too often; it leaves the keyboard alone"
+        );
     }
-    let desk = Desktop::connect().inspect_err(|_| ends.ended_well())?;
+    let desk = Desktop::connect()
+        .inspect_err(|_| ends.ended_well())
+        .inspect_err(cannot_start)?;
     let blocked = !desk.has_seat();
     if blocked {
-        log("another program is the input method; trying again until it is gone");
+        cosmic_ext_log::warning!(
+            "input-method-taken",
+            "Another program is the input method; trying again until it is gone"
+        );
     }
     let (tx, rx) = channel();
-    let (wake, woken) = UnixStream::pair()?;
-    wake.set_nonblocking(true)?;
-    woken.set_nonblocking(true)?;
+    let (wake, woken) = UnixStream::pair()
+        .and_then(|(wake, woken)| {
+            wake.set_nonblocking(true)?;
+            woken.set_nonblocking(true)?;
+            Ok((wake, woken))
+        })
+        .inspect_err(cannot_start)?;
     let inbox = Inbox {
         tx,
         wake: Arc::new(wake),
@@ -612,21 +749,50 @@ pub fn serve() -> io::Result<()> {
         told: FieldState::default(),
         looking_up: None,
         last_try: blocked.then(Instant::now),
+        loan: None,
+        returning: None,
         successor,
         alone_since: Some(Instant::now()),
         retire: false,
         keyboard_off,
+        said_blocked: blocked,
     };
     std::thread::spawn(move || listen(listener, inbox));
-    log(format!("ready, copy {COPY}"));
+    cosmic_ext_log::info!(
+        "ready",
+        "Typing service ready, version {}, copy {COPY}",
+        env!("CARGO_PKG_VERSION")
+    );
     let ended = service.run(rx, woken);
     guard::waiting();
     // A desktop that went away is no fault of this program.
     if !service.desk.is_at_fault() {
         ends.ended_well();
+        if ended.is_err() {
+            cosmic_ext_log::debug!("desktop-gone", "The desktop went away");
+        }
+    } else {
+        cosmic_ext_log::error!(
+            "service-failed",
+            "The desktop ended the typing service for a wrong request"
+        );
     }
     let _ = std::fs::remove_file(socket);
     ended
+}
+
+/// The error's kind alone: its text comes from other libraries.
+fn cannot_start(e: &io::Error) {
+    match e.kind() {
+        io::ErrorKind::Unsupported => {
+            cosmic_ext_log::error!("start-failed", "This desktop does not let programs insert text")
+        }
+        // The desktop's library and our own checks give no kind.
+        io::ErrorKind::Other => {
+            cosmic_ext_log::error!("start-failed", "The typing service could not reach the desktop session")
+        }
+        kind => cosmic_ext_log::error!("start-failed", "The typing service could not start: {kind:?}"),
+    }
 }
 
 #[cfg(test)]

@@ -16,7 +16,7 @@ use std::os::unix::process::CommandExt;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use dictation_core::{download, log};
+use dictation_core::download;
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::config::{Config, folders};
@@ -111,16 +111,19 @@ fn look_for_update(inbox: &Inbox) {
 pub fn serve() -> Result<(), Box<dyn std::error::Error>> {
     let config = Config::load();
     if !config.enabled {
-        log("dictation is switched off");
+        cosmic_ext_log::debug!("dictation-off", "Dictation is switched off");
         return Ok(());
     }
     let folders = folders();
     if !download::present(&folders.models) {
-        log("the speech models are not downloaded; open Prattle to get them");
+        cosmic_ext_log::warning!(
+            "models-missing",
+            "The speech models are not downloaded; open Prattle to get them"
+        );
         return Ok(());
     }
     let Some((_lock, listener)) = ipc::claim()? else {
-        log("already running");
+        cosmic_ext_log::debug!("already-running", "A service is already running");
         return Ok(());
     };
     // SAFETY: no other thread runs yet.
@@ -150,7 +153,7 @@ pub fn serve() -> Result<(), Box<dyn std::error::Error>> {
                 for r in ipc::receive::<Request>(client) {
                     let Ok(to) = answers.try_clone() else { break };
                     if stranger && matches!(r, Request::Start | Request::Try | Request::Insert(_)) {
-                        log("refused a request from another desktop");
+                        cosmic_ext_log::warning!("other-desktop", "Refused a request from another desktop");
                         let (inserted, sensitive) = (false, false);
                         let _ = ipc::send(&to, &Event::Inserted { inserted, sensitive });
                         continue;
@@ -169,7 +172,7 @@ pub fn serve() -> Result<(), Box<dyn std::error::Error>> {
         let status = match &ended {
             Ok(_) => 0,
             Err(e) => {
-                log(format!("stopped: {e}"));
+                cosmic_ext_log::error!("service-stopped", "The service stopped: {:?}", e.kind());
                 1
             }
         };
@@ -177,9 +180,13 @@ pub fn serve() -> Result<(), Box<dyn std::error::Error>> {
             let _ = std::fs::remove_file(socket);
         }
         if let (Ok(Ended::Updated), Ok(program)) = (ended, crate::program()) {
-            log("updated; starting again");
+            cosmic_ext_log::debug!("updated", "Updated; starting again");
             let e = std::process::Command::new(program).arg("serve").exec();
-            log(format!("the update does not start: {e}"));
+            cosmic_ext_log::warning!(
+                "update-not-started",
+                "The updated program does not start: {:?}",
+                e.kind()
+            );
         }
         // The other threads hold nothing that needs saving, and the models take long to take apart.
         std::process::exit(status);

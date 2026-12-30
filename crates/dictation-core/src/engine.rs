@@ -3,7 +3,7 @@
 //! there is no such GPU, or when it fails or is late.
 use crate::download::{LAST, LIVE};
 use crate::pieces::Word;
-use crate::{log, race};
+use crate::race;
 use std::{
     path::{Path, PathBuf},
     sync::{
@@ -294,15 +294,15 @@ fn find_gpu(
                     .and_then(|c| turn.probe(&c, clip, 2).map_err(|e| e.to_string()))
                 {
                     Ok(c) => c,
-                    Err(e) => {
-                        why.push(format!("the CPU could not be timed: {e}"));
+                    Err(_) => {
+                        why.push("the CPU could not be timed".to_string());
                         continue;
                     }
                 };
                 let (g_ms, c_ms) = (g.as_millis(), c.as_millis());
                 if g < c.mul_f32(CLEARLY) {
-                    if let Err(e) = p.prepare(clip) {
-                        why.push(format!("{} failed: {e}", d.description));
+                    if p.prepare(clip).is_err() {
+                        why.push(format!("{} failed", d.description));
                         continue;
                     }
                     let _ = std::fs::write(memo(f), memo_text(&d, f));
@@ -320,7 +320,7 @@ fn find_gpu(
                     d.description
                 ));
             }
-            Err(e) => why.push(format!("{} failed: {e}", d.description)),
+            Err(_) => why.push(format!("{} failed", d.description)),
         }
     }
     Err(if why.is_empty() {
@@ -358,7 +358,11 @@ impl Cpu {
             .find(|d| d.device_type == DeviceType::Cpu)
             .ok_or("no CPU device")?;
         let p = Place::load(&d, &self.folders).map_err(|e| format!("the models did not load: {e}"))?;
-        log(format!("loaded for the CPU in {} ms", t.elapsed().as_millis()));
+        cosmic_ext_log::debug!(
+            "cpu-loaded",
+            "Models loaded for the processor in {} ms",
+            t.elapsed().as_millis()
+        );
         *place = Some(p.clone());
         Ok(p)
     }
@@ -385,6 +389,8 @@ pub struct Engine {
     warm: bool,
     owed: bool,
     late: u32,
+    /// The log was told that the processor stands in for the graphics card.
+    fell_back: bool,
     /// The GPU in use, also while its memory is given back between dictations.
     best: Option<String>,
     turn: Arc<Turn>,
@@ -421,6 +427,7 @@ impl Engine {
             warm: false,
             owed: false,
             late: 0,
+            fell_back: false,
             turn: Arc::default(),
             thorough: false,
             woke: Instant::now(),
@@ -483,7 +490,8 @@ impl Engine {
     pub fn drop_gpu(&mut self, why: &str) {
         if self.gpu.take().is_some() {
             forget(&self.folders);
-            log(format!("switching to the CPU: {why}"));
+            cosmic_ext_log::warning!("gpu-failed", "Switching from the graphics card to the processor: {why}");
+            self.fell_back = true;
             self.why = why.into();
         }
         self.best = None;
@@ -520,7 +528,7 @@ impl Engine {
         } else if !self.resting && self.used.elapsed() > IDLE {
             self.resting = true;
             if self.gpu.take().is_some() {
-                log("idle: GPU memory freed")
+                cosmic_ext_log::debug!("gpu-freed", "Idle: graphics memory freed")
             }
         }
     }
@@ -545,7 +553,10 @@ impl Engine {
         self.tried = Some(Instant::now());
         match found {
             Ok((p, how)) => {
-                log(format!("using {how}"));
+                if std::mem::take(&mut self.fell_back) {
+                    cosmic_ext_log::info!("gpu-back", "Using the graphics card again");
+                }
+                cosmic_ext_log::debug!("gpu-chosen", "Using {how}");
                 self.why.clear();
                 self.used = Instant::now();
                 self.best = Some(p.name.clone());
@@ -556,7 +567,7 @@ impl Engine {
             }
             Err(why) => {
                 if why != self.why {
-                    log(format!("using the CPU: {why}"));
+                    cosmic_ext_log::debug!("cpu-chosen", "Using the processor: {why}");
                     self.why = why
                 }
                 self.best = None
@@ -582,8 +593,8 @@ impl Engine {
     /// What a pass wrote. A GPU that failed it, or was late twice in a row, is dropped.
     pub fn settle_pass(&mut self, written: Written) -> Said {
         let Written { raced, gpu_name } = written;
-        if let Some(e) = raced.gpu_failed {
-            self.drop_gpu(&format!("GPU error: {e}"));
+        if raced.gpu_failed.is_some() {
+            self.drop_gpu("GPU error");
         }
         let mut said = match raced.answer {
             Ok(said) => said,

@@ -144,12 +144,16 @@ impl Words {
             espeak_Initialize(1, 0, std::ptr::null(), 0x8000) > 0 && espeak_SetVoiceByName(c"en-us".as_ptr()) == 0
         };
         if !ok {
-            crate::log("espeak did not start; words are matched by spelling only")
+            cosmic_ext_log::warning!(
+                "espeak-failed",
+                "eSpeak did not start; words are matched by spelling only"
+            )
         }
         let dict = word_list(&DICTIONARIES.map(Path::new));
         if dict.is_empty() {
-            crate::log(
-                "no English word list (package wamerican or words); listed words change only when another one is near",
+            cosmic_ext_log::warning!(
+                "word-list-missing",
+                "No English word list (package wamerican or words); listed words change only when another one is near"
             )
         }
         Words {

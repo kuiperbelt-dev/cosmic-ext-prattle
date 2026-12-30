@@ -33,7 +33,11 @@ pub enum Failure {
 
 impl From<io::Error> for Failure {
     fn from(e: io::Error) -> Self {
-        dictation_core::log(format!("download failed: {e}"));
+        cosmic_ext_log::error!(
+            "download-failed",
+            "The speech models could not be downloaded: {:?}",
+            e.kind()
+        );
         match e.kind() {
             io::ErrorKind::NotConnected => Failure::Network,
             io::ErrorKind::StorageFull => Failure::Space,

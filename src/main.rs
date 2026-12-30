@@ -23,7 +23,6 @@ mod service;
 mod tones;
 mod window;
 
-use dictation_core::log;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
@@ -83,12 +82,24 @@ fn main() {
         .map(|a| a.to_string_lossy().into_owned())
         .collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    // The service and the window are noted when they start; what runs for a moment is not.
+    let start_log = match args.as_slice() {
+        [] | ["serve"] => cosmic_ext_log::start,
+        _ => cosmic_ext_log::start_quietly,
+    };
+    start_log(BINARY, env!("CARGO_PKG_VERSION"));
     if !carried::take_over(&args) {
-        log("starting at login is switched off");
+        cosmic_ext_log::info!("login-off", "Starting at login is turned off");
         return;
     }
     let result: Result<(), Box<dyn std::error::Error>> = match args.as_slice() {
-        ["serve"] if !processor_fits() => Err("this processor has no AVX2, which the speech models need".into()),
+        ["serve"] if !processor_fits() => {
+            cosmic_ext_log::error!(
+                "processor-too-old",
+                "This processor has no AVX2, which the speech models need"
+            );
+            std::process::exit(1)
+        }
         ["serve"] => service::serve(),
         ["listen"] => service::work().map_err(Into::into),
         ["start"] => start().map_err(Into::into),
@@ -111,7 +122,11 @@ fn main() {
         }
     };
     if let Err(e) = result {
-        log(format!("error: {e}"));
+        // The kind alone: an error's text may hold a path.
+        match e.downcast_ref::<std::io::Error>() {
+            Some(e) => cosmic_ext_log::error!("command-failed", "Prattle stopped with an error: {:?}", e.kind()),
+            None => cosmic_ext_log::error!("command-failed", "Prattle stopped with an error"),
+        }
         std::process::exit(1);
     }
 }
