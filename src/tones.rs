@@ -24,7 +24,7 @@ const PLAYER_VAR: &str = "PRATTLE_PLAYER";
 pub fn play(tone: Tone) {
     std::thread::spawn(move || {
         if let Err(e) = run(tone) {
-            dictation_core::log(format!("no tone: {e}"));
+            cosmic_ext_log::warning!("tone-failed", "No tone was played: {:?}", e.kind());
         }
     });
 }

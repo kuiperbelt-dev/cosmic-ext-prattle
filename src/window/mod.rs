@@ -287,7 +287,7 @@ impl Window {
         match self.config.save() {
             Ok(()) => ask(Request::Reload),
             Err(e) => {
-                dictation_core::log(format!("settings not saved: {e}"));
+                cosmic_ext_log::error!("settings-save-failed", "The settings could not be saved");
                 self.note = Some(save_failed(&e.to_string()));
             }
         }

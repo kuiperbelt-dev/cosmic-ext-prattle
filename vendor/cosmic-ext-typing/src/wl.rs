@@ -40,11 +40,12 @@ use crate::focus::{Windows, is_cosmic};
 use crate::proto::{Before, FieldState};
 use crate::target::Kind;
 use crate::type_out::parts;
-use crate::{grab, guard, log};
+use crate::{grab, guard};
 
 const BACKSPACE: u32 = 14;
 const LEFT_SHIFT: u32 = 42;
 const LEFT: u32 = 105;
+const RIGHT: u32 = 106;
 /// A key that no keyboard has.
 const NO_KEY: u32 = 240;
 /// Longer texts go in pieces. Older programs cannot take more in one message.
@@ -69,6 +70,8 @@ struct Reported {
     secret: bool,
     /// The end of the text before the cursor, no longer than an abbreviation. None: the field does not say.
     before: Option<String>,
+    /// How many bytes before the cursor it reports.
+    reported: usize,
     /// Some text is selected.
     selection: bool,
 }
@@ -163,6 +166,9 @@ impl Keys {
         }
         if sym == Keysym::BackSpace {
             return Said::Backspace;
+        }
+        if matches!(sym, Keysym::Return | Keysym::KP_Enter) {
+            return Said::Enter;
         }
         let text = self.state.key_get_utf8((code + 8).into());
         if text.is_empty() || text.chars().any(char::is_control) {
@@ -295,6 +301,8 @@ impl Wl {
             keys: self.takes_keys(),
             secret: f.secret,
             before: f.before.clone().filter(|_| !f.selection),
+            reported: f.reported,
+            selection: f.selection,
             takes,
             lines: match kind {
                 _ if !f.active => Lines::No,
@@ -377,12 +385,18 @@ impl Desktop {
         let shares_map = Desktop::open()?.can_share_map().unwrap_or(false);
         let mut d = Desktop::open()?;
         if d.wl.windows.info.is_none() || d.wl.list.is_none() {
-            log("this desktop does not say which window has the focus");
+            cosmic_ext_log::warning!(
+                "windows-not-watched",
+                "This desktop does not say which window has the focus"
+            );
         }
         if shares_map {
             d.share_map()?;
         } else {
-            log("this desktop needs a copy of the key map; Caps Lock may not last while snippets are on");
+            cosmic_ext_log::warning!(
+                "key-map-copied",
+                "This desktop needs a copy of the key map; Caps Lock may not last while snippets are on"
+            );
         }
         d.roundtrip()?;
         d.take_seat()?;
@@ -441,14 +455,20 @@ impl Desktop {
         };
         d.roundtrip()?;
         let (Some(seat), Some(_), Some(keyboards)) = (&d.wl.seat, &d.wl.methods, &d.wl.keyboards) else {
-            return Err(other("this desktop does not let programs insert text"));
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "no input method or virtual keyboard",
+            ));
         };
         d.wl.forward = Some(keyboards.create_virtual_keyboard(seat, &qh, ()));
         match &d.wl.idle {
             Some(i) => [SHORT_REST, LONG_REST]
                 .into_iter()
                 .for_each(|rest| drop(i.get_input_idle_notification(rest, seat, &qh, rest))),
-            None => log("this desktop does not say when the mouse is used; menus may stay shut while snippets are on"),
+            None => cosmic_ext_log::warning!(
+                "mouse-not-watched",
+                "This desktop does not say when the mouse is used; menus may stay shut while snippets are on"
+            ),
         }
         Ok(d)
     }
@@ -491,6 +511,29 @@ impl Desktop {
 
     pub fn has_seat(&self) -> bool {
         self.method.is_some()
+    }
+
+    /// Stops being the input method. On return the desktop has let go, so another program can be it.
+    pub fn leave_seat(&mut self) -> io::Result<()> {
+        if let Some(g) = self.grab.take() {
+            grab::give_back(&self.conn, &g).map_err(other)?;
+            self.mods_sync = None;
+            // Keys that were on their way have to be passed on, and COSMIC takes them only from the input method.
+            self.roundtrip()?;
+            self.wl.engine.drain();
+            self.obey(|_, _, _| {}, |_| {})?;
+        }
+        if let Some(method) = self.method.take() {
+            method.destroy();
+            self.roundtrip()?;
+        }
+        (self.wl.said, self.wl.field, self.wl.hold) = Default::default();
+        // What is let go from here on is not heard of.
+        self.wl.down.clear();
+        (self.wl.mods, self.wl.held_before) = Default::default();
+        self.wl.engine.forget();
+        self.wl.update_engine();
+        Ok(())
     }
 
     /// The desktop ended the connection because this program did something wrong.
@@ -729,6 +772,7 @@ impl Desktop {
             return;
         };
         if !text.is_empty() {
+            self.wl.engine.forget();
             let text = &text[text.ceil_char_boundary(text.len().saturating_sub(PIECE))..];
             let end = text.len() as i32;
             method.set_preedit_string(text.to_string(), end, end);
@@ -852,7 +896,7 @@ impl Desktop {
                 match a {
                     // The desktop has seen the key itself. A program hears of its modifier with the next one.
                     Act::Key { code, .. } if is_modifier(code) => {}
-                    Act::Key { .. } | Act::Erase(_) | Act::Left(_) => self.show_mods(),
+                    Act::Key { .. } | Act::Erase(_) | Act::Left(_) | Act::Right(_) => self.show_mods(),
                     _ => {}
                 }
                 let Some(forward) = self.wl.forward.clone() else {
@@ -870,9 +914,10 @@ impl Desktop {
                     Act::Mods(m) => self.shown_mods = m,
                     Act::Erase(n) => press(&forward, BACKSPACE, n as u32),
                     Act::Left(n) => press(&forward, LEFT, n),
-                    Act::Cut(bytes) => {
+                    Act::Right(n) => press(&forward, RIGHT, n),
+                    Act::Cut(before, after) => {
                         if let Some(m) = &self.method {
-                            m.delete_surrounding_text(bytes as u32, 0);
+                            m.delete_surrounding_text(before as u32, after as u32);
                         }
                     }
                     Act::Put(text) if self.wl.field.active => {
@@ -950,6 +995,7 @@ impl Dispatch<ZwpInputMethodV2, ()> for Wl {
             im::Event::SurroundingText { text, cursor, anchor } => {
                 let before = text.get(..cursor as usize).unwrap_or_default();
                 s.said.before = Some(s.engine.end_of(before).to_string());
+                s.said.reported = before.len();
                 s.said.selection = cursor != anchor;
             }
             im::Event::ContentType { hint, purpose } => {
@@ -1007,7 +1053,7 @@ impl Dispatch<ZwpInputMethodKeyboardGrabV2, ()> for Wl {
                 };
                 s.keys = map.ok().flatten().map(|m| Keys::new(m, &s.context));
                 if s.keys.is_none() {
-                    log("the key map cannot be read");
+                    cosmic_ext_log::warning!("key-map-unreadable", "The key map could not be read");
                 }
                 s.update_engine();
             }
@@ -1111,7 +1157,7 @@ mod tests {
         assert_eq!(k.said(21), Said::Text("z".into()), "where Y is in the US");
         assert_eq!(k.said(42), Said::Nothing, "Shift");
         assert_eq!(k.said(14), Said::Backspace);
-        assert_eq!(k.said(28), Said::Other, "Enter");
+        assert_eq!(k.said(28), Said::Enter);
         assert_eq!(k.said(105), Said::Other, "an arrow");
         k.state.update_mask(4, 0, 0, 0, 0, 0);
         assert_eq!(k.said(46), Said::Other, "Ctrl+C");

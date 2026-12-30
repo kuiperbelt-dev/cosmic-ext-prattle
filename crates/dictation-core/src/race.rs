@@ -3,8 +3,6 @@
 use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
 use std::time::Duration;
 
-use crate::log;
-
 /// Stops a run. Calling it when the run has ended does nothing.
 pub type Stop = Box<dyn Fn()>;
 
@@ -48,7 +46,12 @@ pub fn first_answer<T>(gpu: bool, deadline: Duration, mut start: impl FnMut(bool
                 }
                 return done(Ok(text), by_gpu, gpu_failed);
             }
-            Ok((true, Err(e))) if waiting_cpu => log(format!("GPU error: {e}")),
+            Ok((true, Err(_))) if waiting_cpu => {
+                cosmic_ext_log::debug!(
+                    "gpu-late-error",
+                    "The graphics card failed after the processor was started"
+                )
+            }
             Ok((true, Err(e))) => {
                 gpu_failed = Some(e);
                 beside = Some(start(false, tx.clone()));
@@ -57,7 +60,7 @@ pub fn first_answer<T>(gpu: bool, deadline: Duration, mut start: impl FnMut(bool
             Ok((false, Err(e))) => return done(Err(format!("CPU failed: {e}")), false, gpu_failed),
             Err(_) if waiting_cpu => return done(Err("nothing answered".into()), false, gpu_failed),
             Err(_) => {
-                log("GPU is late, starting the CPU too");
+                cosmic_ext_log::debug!("gpu-late", "The graphics card is late, starting the processor too");
                 beside = Some(start(false, tx.clone()));
                 waiting_cpu = true
             }

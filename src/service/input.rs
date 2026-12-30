@@ -8,7 +8,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant};
 
 use cosmic_ext_typing::proto::{Before, FieldState, Outcome};
-use dictation_core::{engine, log};
+use dictation_core::engine;
 
 use super::Outlet;
 use super::hand::{Focused, Hand};
@@ -417,7 +417,11 @@ impl Service {
         if self.worker.send(&order).is_err() {
             self.end_worker();
             if let Err(e) = self.worker.send(&order) {
-                log(format!("the speech process did not start: {e}"));
+                cosmic_ext_log::error!(
+                    "speech-process-failed",
+                    "The speech process did not start: {:?}",
+                    e.kind()
+                );
                 return self.give_up(Trouble::Failed);
             }
         }
@@ -429,8 +433,9 @@ impl Service {
         } else {
             follows(self.last.as_ref(), &focused, field.touched)
         };
-        log(format!(
-            "listening ({})",
+        cosmic_ext_log::debug!(
+            "listening",
+            "Listening ({})",
             if here {
                 "window"
             } else if self.hand.field.active {
@@ -440,7 +445,7 @@ impl Service {
             } else {
                 "no text field, will keep"
             }
-        ));
+        );
         self.now = Some(Dictation {
             began: Instant::now(),
             stopped: None,
@@ -486,7 +491,7 @@ impl Service {
             return self.stop();
         }
         d.latched = true;
-        log("tapped: listening until the next tap");
+        cosmic_ext_log::debug!("latched", "Tapped: listening until the next tap");
         self.release();
         self.out.tell(Event::Latched { key: keys });
         Ok(())
@@ -500,7 +505,7 @@ impl Service {
         if let Some(d) = &mut self.now {
             (d.discard, d.inline, d.shown) = (true, false, false);
         }
-        log("discarded");
+        cosmic_ext_log::debug!("discarded", "Discarded");
         self.stop()
     }
     fn stop(&mut self) -> io::Result<()> {
@@ -633,7 +638,7 @@ impl Service {
             d.waiting.clear();
             d.shown = false;
         }
-        log(format!("a piece went in: {done}"));
+        cosmic_ext_log::debug!("piece-inserted", "A piece went in: {done}");
         Ok(())
     }
 
@@ -667,7 +672,7 @@ impl Service {
         }
     }
     fn worker_failed(&mut self, how: &str) -> io::Result<()> {
-        log(format!("the speech process failed: {how}"));
+        cosmic_ext_log::error!("speech-process-failed", "The speech process failed: {how}");
         self.end_worker();
         if self.now.is_none() {
             return Ok(());
@@ -750,7 +755,11 @@ impl Service {
             Way::Keys if done => "typed as keys",
             _ => "not delivered, kept",
         };
-        log(format!("{how}, {ms} ms after letting go"));
+        if done {
+            cosmic_ext_log::debug!("delivered", "{how}, {ms} ms after letting go");
+        } else {
+            cosmic_ext_log::warning!("not-delivered", "The text could not be put in and is kept in Prattle");
+        }
         Ok(())
     }
 }

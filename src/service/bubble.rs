@@ -316,12 +316,13 @@ impl Application for Bubble {
             Message::TurnOn => {
                 let mut config = Config::load();
                 config.enabled = true;
-                if let Err(e) = config
+                if config
                     .save()
                     .map_err(|e| e.to_string())
                     .and_then(|()| crate::spawn(&["serve"]).map_err(|e| e.to_string()))
+                    .is_err()
                 {
-                    dictation_core::log(format!("dictation could not be turned on: {e}"));
+                    cosmic_ext_log::error!("turn-on-failed", "Dictation could not be turned on");
                 }
                 std::process::exit(0)
             }

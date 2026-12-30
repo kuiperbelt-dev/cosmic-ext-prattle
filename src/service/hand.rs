@@ -7,7 +7,6 @@ use std::time::{Duration, Instant};
 
 use cosmic_ext_typing::client::{Client, Lines};
 use cosmic_ext_typing::proto::{Ask, FieldState, Line, Outcome};
-use dictation_core::log;
 
 use super::input::{In, Inbox};
 
@@ -103,7 +102,7 @@ impl Hand {
                 Ok(line) => self.note(line),
                 Err(std::sync::mpsc::TryRecvError::Empty) => return false,
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                    log("the typing service ended; connecting again");
+                    cosmic_ext_log::warning!("typing-service-lost", "The typing service ended; connecting again");
                     self.to = None;
                     self.field = FieldState::default();
                     self.open();
@@ -126,10 +125,21 @@ impl Hand {
         self.coming = Some(rx);
         let inbox = self.inbox.clone();
         std::thread::spawn(move || {
+            let mut missing = false;
             loop {
                 match Client::open(&program()) {
-                    Ok(opened) => break drop(tx.send(opened)),
-                    Err(e) => log(format!("the typing service did not start: {e}")),
+                    Ok(opened) => {
+                        if missing {
+                            cosmic_ext_log::info!("typing-service-back", "The typing service answers again");
+                        }
+                        break drop(tx.send(opened));
+                    }
+                    Err(e) if !std::mem::replace(&mut missing, true) => cosmic_ext_log::warning!(
+                        "typing-service-missing",
+                        "The typing service did not start, trying again: {:?}",
+                        e.kind()
+                    ),
+                    Err(_) => {}
                 }
                 std::thread::sleep(AGAIN);
             }
@@ -165,8 +175,8 @@ impl Hand {
             match self.from.recv_timeout(until.saturating_duration_since(Instant::now())) {
                 Ok(Line::Answer { n, outcome }) if n == number => return outcome,
                 Ok(line) => self.note(line),
-                Err(e) => {
-                    log(format!("no answer from the typing service: {e}"));
+                Err(_) => {
+                    cosmic_ext_log::error!("typing-service-silent", "No answer from the typing service");
                     return Outcome::NotDelivered;
                 }
             }

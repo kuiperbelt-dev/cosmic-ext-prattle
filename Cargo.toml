@@ -14,6 +14,7 @@ default-members = [".", "vendor/cosmic-ext-typing"]
 resolver = "3"
 
 [dependencies]
+cosmic-ext-log = { path = "vendor/cosmic-ext-parts/log" }
 cosmic-ext-new-id = { path = "vendor/cosmic-ext-parts/new-id" }
 cosmic-ext-typing = { path = "vendor/cosmic-ext-typing" }
 cosmic-shortcuts = { path = "crates/cosmic-shortcuts" }

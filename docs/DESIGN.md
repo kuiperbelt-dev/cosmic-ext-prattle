@@ -61,5 +61,5 @@ protocol only to programs outside a sandbox).
 
 ## Privacy
 
-Sound is never written to disk. Text is kept only in memory (the last one, for the window). The log holds times and
-lengths. The only network access is the model download, which the user starts.
+Sound is never written to disk. Text is kept only in memory (the last one, for the window). The system log gets problems; times and
+lengths only when debugging. The only network access is the model download, which the user starts.

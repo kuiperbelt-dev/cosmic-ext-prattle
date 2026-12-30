@@ -67,6 +67,10 @@ pub enum Ask {
     },
     /// A newer copy wants to take over. The service ends at the next quiet moment.
     Retire,
+    /// On: the service stops being the input method, so that the app can be it. What is under way ends first. It
+    /// comes back with `on: false`, when this connection closes, or after two minutes. Snippets and holds rest
+    /// meanwhile, and texts are answered with `Blocked`.
+    Lend { on: bool },
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -88,7 +92,7 @@ pub enum When {
     /// With its last letter.
     #[default]
     AtOnce,
-    /// With the space or the punctuation after it.
+    /// With the space, the punctuation or the Enter after it.
     AfterWord,
 }
 
