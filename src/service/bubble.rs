@@ -17,6 +17,7 @@ use cosmic::iced::platform_specific::shell::commands::layer_surface::{
 use cosmic::iced::{Alignment, Length, Limits, Subscription, window};
 use cosmic::widget::{self, container, text};
 use cosmic::{Application, Element, executor, theme};
+use cosmic_ext_parts::motion;
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::config::Config;
@@ -262,6 +263,7 @@ impl Application for Bubble {
     }
     fn init(core: Core, _: ()) -> (Self, Task<Message>) {
         crate::fl::init();
+        motion::follow_preference();
         (
             Bubble {
                 core,
@@ -362,7 +364,12 @@ impl Application for Bubble {
                 thinking,
                 latched,
             }) => {
-                row = row.push(meter::view(&self.levels, *thinking));
+                let doing = if *thinking {
+                    meter::Doing::Working
+                } else {
+                    meter::Doing::Hearing
+                };
+                row = row.push(meter::view(&self.levels, doing));
                 let muted = self.muted.then(|| fl!("muted"));
                 if let Some(live) = live.as_ref().or(muted.as_ref()) {
                     let line = if let Some(muted) = &muted {

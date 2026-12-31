@@ -17,6 +17,7 @@ use cosmic::iced::widget::scrollable::{AbsoluteOffset, scroll_to};
 use cosmic::iced::{Alignment, Length, Size, Subscription, event, keyboard, window};
 use cosmic::widget::{self, ContextDrawer, about::About, text_editor};
 use cosmic::{Application, ApplicationExt, Element};
+use cosmic_ext_parts::motion;
 use dictation_core::download;
 
 use crate::config::{Config, Removed, folders};
@@ -420,6 +421,7 @@ impl Application for Window {
     }
     fn init(mut core: Core, _: Flags) -> (Self, Task<Message>) {
         crate::fl::init();
+        motion::follow_preference();
         core.set_header_title(NAME.into());
         let config = Config::load();
         let mut download = Download::default();

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- The voice bars glide with your voice, and a low wave runs through them while the text is worked out.
+
 ## 0.2.5 (2026-12-30)
 
 - Buttons and spacing follow the density set in COSMIC.

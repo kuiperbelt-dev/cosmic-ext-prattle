@@ -182,7 +182,14 @@ fn try_it(w: &Window) -> Element<'_, Message> {
         .spacing(space.space_s)
         .align_y(Alignment::Center)
         .push(text::caption(hint).width(Length::Fill))
-        .push(meter::view(&w.levels, w.trying != Trying::Listening))
+        .push(meter::view(
+            &w.levels,
+            match w.trying {
+                Trying::Listening => meter::Doing::Hearing,
+                Trying::Thinking => meter::Doing::Working,
+                Trying::No => meter::Doing::Resting,
+            },
+        ))
         .push(button);
     let paper = widget::TextEditor::new(&w.text)
         .on_action(Message::Edit)
