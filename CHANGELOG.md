@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.6 (2026-12-31)
 
 - The voice bars glide with your voice, and a low wave runs through them while the text is worked out.
 

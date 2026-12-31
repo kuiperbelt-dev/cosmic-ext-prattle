@@ -1,3 +1,10 @@
+cosmic-ext-prattle (0.2.6) unstable; urgency=medium
+
+  * The voice bars glide with your voice, and a low wave runs through
+    them while the text is worked out.
+
+ -- Preston Brown <7024735+prestonbrown@users.noreply.github.com>  Thu, 31 Dec 2026 12:45:55 -0500
+
 cosmic-ext-prattle (0.2.5) unstable; urgency=medium
 
   * Buttons and spacing follow the density set in COSMIC.
