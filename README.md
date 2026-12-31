@@ -2,7 +2,7 @@
 
 # Prattle
 
-Talk instead of typing, in any app. The AI model runs on your own computer, so nothing you say ever leaves it (GPU or CPU work!).
+Voice typing in any app. The AI model runs on your own computer, on GPU or CPU, so nothing you say leaves it.
 
 [kuiperbelt.dev/prattle](https://kuiperbelt.dev/prattle/) · [What's new](CHANGELOG.md)
 
