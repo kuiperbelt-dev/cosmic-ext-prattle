@@ -3,6 +3,7 @@
 use std::f32::consts::TAU;
 use std::time::{Duration, Instant};
 
+use cosmic::cosmic_theme::palette::Srgba;
 use cosmic::iced::advanced::widget::{Tree, tree};
 use cosmic::iced::advanced::{Clipboard, Layout, Renderer as _, Shell, Widget, layout, mouse, renderer};
 use cosmic::iced::{Background, Border, Event, Length, Rectangle, Size, window};
@@ -154,10 +155,14 @@ impl<M> Widget<M, Theme, Renderer> for Meter {
         _: &Rectangle,
     ) {
         let c = theme.cosmic();
-        let color = if self.doing == Doing::Hearing {
-            c.accent_color()
-        } else {
-            c.bg_divider()
+        let color = match self.doing {
+            Doing::Hearing => c.accent_color(),
+            // Clear enough to be seen moving, and still quieter than the voice.
+            Doing::Working => Srgba {
+                alpha: 0.6,
+                ..c.on_bg_color()
+            },
+            Doing::Resting => c.bg_divider(),
         };
         let bounds = layout.bounds();
         for (i, bar) in tree.state.downcast_ref::<Moving>().bars.iter().enumerate() {
