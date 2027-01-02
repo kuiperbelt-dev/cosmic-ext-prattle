@@ -44,7 +44,7 @@ You also need:
 
 1. Open Prattle and press **Download**. That gets the speech models, 1.5 GB, once.
 2. Press **Use Super+D**. If something else already has that key, the window says so.
-3. Hold Super+D and talk, or tap it, talk, and tap it again.
+3. Hold Super+D and talk, or tap it, talk, and tap it again. A tone tells you when it starts and stops listening. **Sounds** in the window turns that off.
 
 Say "comma", "period", "question mark", "new line" or "new paragraph" to get one. Put names and terms it gets wrong into **Your words**, and they are spelled your way.
 
@@ -54,7 +54,7 @@ Say "comma", "period", "question mark", "new line" or "new paragraph" to get one
 - One dictation can be half an hour long.
 - After a tap, it stops by itself when you say nothing for 15 seconds, or after a minute of quiet.
 - It doesn't listen in password fields.
-- If there's no text field to type into, the text is kept in the Prattle window for you to copy.
+- If there's no text field to type into, or you press **Discard**, the text is kept in the Prattle window for you to copy, until Prattle stops.
 - In a terminal, "new line" becomes a space, because a line break would run the command.
 - It doesn't work while IBus or Fcitx is running.
 - There's no Flatpak. COSMIC doesn't let sandboxed apps insert text.
