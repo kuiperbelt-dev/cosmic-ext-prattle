@@ -1,33 +1,29 @@
-<img src="res/dev.kuiperbelt.Prattle.svg" alt="" width="96" align="right">
+<img src="https://raw.githubusercontent.com/kuiperbelt-dev/cosmic-ext-prattle/main/res/dev.kuiperbelt.Prattle.svg" alt="" width="96" align="right">
 
 # Prattle
 
 Voice typing in any app. The AI model runs on your own computer, on GPU or CPU, so nothing you say leaves it.
 
-[kuiperbelt.dev/prattle](https://kuiperbelt.dev/prattle/) · [What's new](CHANGELOG.md)
+[kuiperbelt.dev/prattle](https://kuiperbelt.dev/prattle/) · [What's new](https://github.com/kuiperbelt-dev/cosmic-ext-prattle/blob/main/CHANGELOG.md)
 
-![Talking, with the text going into COSMIC Text Editor](docs/images/bubble.png)
+![Talking, with the text going into COSMIC Text Editor](https://raw.githubusercontent.com/kuiperbelt-dev/cosmic-ext-prattle/main/docs/images/bubble.png)
 
 Hold Super+D and talk. You see the text while you talk, and when you stop, it's checked once more and inserted at the cursor.
 
 ## Install
 
-Add my package source once, and you get updates with the rest of your system:
+For Pop!_OS, Ubuntu 24.04 or newer, Debian 13, and Fedora 44 and 45, on 64-bit Intel and AMD processors. Prattle needs COSMIC.
+
+On Pop!_OS, Ubuntu and Debian, add my package source once, and you get updates with the rest of your system:
 
 ```sh
-curl -LO https://apt.kuiperbelt.dev/kuiperbelt-archive.deb
+wget https://apt.kuiperbelt.dev/kuiperbelt-archive.deb
 sudo apt install ./kuiperbelt-archive.deb
 sudo apt update
 sudo apt install cosmic-ext-prattle
 ```
 
 After that all my apps are in COSMIC Store too.
-
-If you'd rather not add it, download the `.deb` from the [releases page](https://github.com/kuiperbelt-dev/cosmic-ext-prattle/releases), open a terminal in the folder it's in, and run:
-
-```sh
-sudo apt install ./cosmic-ext-prattle_*_amd64.deb
-```
 
 On Fedora:
 
@@ -37,7 +33,7 @@ sudo curl -Lo /etc/yum.repos.d/kuiperbelt.repo \
 sudo dnf install cosmic-ext-prattle
 ```
 
-It's for Pop!_OS, Ubuntu 24.04 or newer, Debian 13, and Fedora 44 and 45, on 64-bit Intel and AMD processors. Prattle needs COSMIC.
+To install without the package source, download the `.deb` from the [releases page](https://github.com/kuiperbelt-dev/cosmic-ext-prattle/releases), open a terminal in that folder and run `sudo apt install ./cosmic-ext-prattle_*_amd64.deb`. The Fedora `.rpm` is on the same page.
 
 You also need:
 
@@ -88,17 +84,15 @@ just build-release
 sudo just install
 ```
 
-`tools/build-deb.sh` makes the `.deb`. Run it on Ubuntu 24.04 with Rust installed; it gets the rest with `apt`.
-
 ## Feedback and contributing
 
 My apps don't phone home, so I only know what you tell me. What broke, what's missing, what gets on your nerves? [Send feedback](https://kuiperbelt.dev/feedback/) or open an [issue](https://github.com/kuiperbelt-dev/cosmic-ext-prattle/issues). Tell me if you like something, too.
 
-If you like to tinker, it's all here. Take Prattle apart, build your own version, send me a pull request. [docs/DESIGN.md](docs/DESIGN.md) explains how it works inside.
+If you like to tinker, it's all here. Take Prattle apart, build your own version, send me a pull request. [docs/DESIGN.md](https://github.com/kuiperbelt-dev/cosmic-ext-prattle/blob/main/docs/DESIGN.md) explains how it works inside.
 
 ## License
 
-[GPL-3.0-or-later](LICENSE). [THIRD-PARTY-LICENSES.md](THIRD-PARTY-LICENSES.md) lists everything built into it.
+[GPL-3.0-or-later](https://github.com/kuiperbelt-dev/cosmic-ext-prattle/blob/main/LICENSE). [THIRD-PARTY-LICENSES.md](https://github.com/kuiperbelt-dev/cosmic-ext-prattle/blob/main/THIRD-PARTY-LICENSES.md) lists everything built into it.
 
 The speech models are by NVIDIA: [Nemotron 3.5 ASR Streaming](https://huggingface.co/nvidia/nemotron-3.5-asr-streaming-0.6b) (OpenMDW-1.1) and [Parakeet TDT v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) (CC BY 4.0). Prattle downloads the GGUF versions of them from [handy-computer](https://huggingface.co/handy-computer).
 
